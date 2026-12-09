@@ -38,8 +38,10 @@ InvoiceGuard solves this as a full-stack pre-payment verification gate: Google G
 1. **Missing tax never assumed zero:** When `taxAmount` is `null` without explicit tax-inclusive or zero-tax/tax-exempt wording, grand-total reconciliation is classified `NOT_CHECKED` and `MISSING_TAX_AMOUNT` (`ERROR`) blocks confirmation.
 2. **AI Extraction Mistake vs. Genuine Supplier Invoice Error:** Clerks explicitly classify discrepancies via `discrepancyClassification`. Only AI transcription mistakes are corrected to match the paper invoice and revalidated; genuine supplier errors (`supplier_error`) are locked `ON_HOLD` and blocked from confirmation (`422 GENUINE_SUPPLIER_ERROR`) until a corrected replacement invoice is supplied.
 3. **Strict Duplicate Confirmation Blocking:** Both Level 1 (`EXACT_DUPLICATE_FILE` SHA-256) and Level 2 (`RESCANNED_DUPLICATE` normalized vendor + invoice number; `POSSIBLE_BUSINESS_DUPLICATE` normalized vendor tax ID + invoice number, preserving leading zeros) block `action: "confirm"` (`409 DUPLICATE_INVOICE_CONFLICT`) regardless of `reviewNotes` or whether the matched record is `REVIEWED`, `BLOCKED`, `ON_HOLD`, or `POSSIBLE_DUPLICATE`. MongoDB partial unique indexes (`unique_reviewed_file_hash`, `unique_reviewed_vendor_invoice_number`) prevent concurrent `REVIEWED` duplicates atomically.
-4. **Protected Deletion for Audit Integrity:** Eligible unconfirmed records (`status !== "REVIEWED"`) can be deleted from Invoice History (`/invoices`) or `DELETE /api/invoices/[id]`, while `REVIEWED` invoices remain protected (`409 REVIEWED_INVOICE_PROTECTED`) on both frontend and backend.
-5. **Security Boundary (Local Dev vs. Public Deployment):** Built as a workspace without extra login screens. `DEMO_ACCESS_TOKEN`, `GEMINI_API_KEY`, and `MONGODB_URI` stay strictly server-side. Direct unauthenticated UI/workspace access is permitted **only** when `NODE_ENV=development`, `ALLOW_LOCAL_DEV_BYPASS=true`, `VERCEL` is unset, and host is `localhost`; deployed/non-local requests enforce HTTP Basic, Bearer, or `x-demo-token` authorization (`401`) via `src/proxy.ts` and `workspace-proxy.ts`.
+4. **Protected Deletion & Immutability for Audit Integrity:** Eligible unconfirmed records (`status !== "REVIEWED"`) can be deleted from Invoice History (`/invoices`) or `DELETE /api/invoices/[id]`, while confirmed `REVIEWED` invoices remain protected against modification or deletion (`409 REVIEWED_INVOICE_PROTECTED`) on both frontend and backend.
+5. **Security Boundary (`PUBLIC_DEMO_MODE`, Local Dev, and Protected Mode):** Built as a workspace without extra login screens. `DEMO_ACCESS_TOKEN`, `GEMINI_API_KEY`, and `MONGODB_URI` stay strictly server-side.
+   - **`PUBLIC_DEMO_MODE=false` (default):** Direct unauthenticated UI/workspace access is permitted **only** when `NODE_ENV=development`, `ALLOW_LOCAL_DEV_BYPASS=true`, `VERCEL` is unset, and host is `localhost`; deployed/non-local requests enforce HTTP Basic, Bearer, or `x-demo-token` authorization (`401`) via `src/proxy.ts` and `workspace-proxy.ts`.
+   - **`PUBLIC_DEMO_MODE=true` (optional public synthetic demo):** Allows visitors to open `/`, `/invoices`, `/invoices/[id]`, and `/api/workspace/*` without a browser login prompt, while still requiring `DEMO_ACCESS_TOKEN` on direct `/api/invoices/*` calls, enforcing strict public upload rate limits (`PUBLIC_UPLOAD_RATE_LIMIT_MAX=10` per `PUBLIC_UPLOAD_RATE_LIMIT_WINDOW_MS=600000` ms), checking same-origin on mutations, and scoping unauthenticated `PATCH`/`DELETE` via signed `HttpOnly` session cookies (`ig_demo_session`) so pre-existing records stay protected (`403 RECORD_PROTECTED_IN_PUBLIC_DEMO`).
 
 ---
 
@@ -68,6 +70,8 @@ npm install
 # 2. Configure environment variables
 cp .env.example .env
 # Set MONGODB_URI, GEMINI_API_KEY, GEMINI_MODEL, DEMO_ACCESS_TOKEN
+# Keep PUBLIC_DEMO_MODE=false for protected Basic Auth mode, or set PUBLIC_DEMO_MODE=true
+# for open synthetic demo access (with session-scoped record protection and public upload rate limits).
 # (Optional local-only convenience: ALLOW_LOCAL_DEV_BYPASS=true; keep false in deployments)
 
 # 3. Start local development server
@@ -87,9 +91,9 @@ See [`docs/API_DOCUMENTATION.md`](docs/API_DOCUMENTATION.md) for full request/re
 ## How I checked it works
 
 - **TypeScript (`npm run typecheck`):** Passed with `0` errors.
-- **Automated Tests (`npm run test`):** Passed **4 files, 40/40 tests** (`vitest run`): `tests/validation.test.ts` (`14`), `tests/duplicates.test.ts` (`7`), `tests/extraction.test.ts` (`9`), and `tests/review.test.ts` (`10`, covering `DELETE /api/invoices/[id]`, `409 REVIEWED_INVOICE_PROTECTED`, duplicate/`GENUINE_SUPPLIER_ERROR` confirm blocking, and `src/proxy.ts` + workspace proxy auth checks).
+- **Automated Tests (`npm run test`):** Passed **4 files, 41/41 tests** (`vitest run`): `tests/validation.test.ts` (`14`), `tests/duplicates.test.ts` (`7`), `tests/extraction.test.ts` (`9`), and `tests/review.test.ts` (`11`, covering `DELETE /api/invoices/[id]`, `409 REVIEWED_INVOICE_PROTECTED`, duplicate/`GENUINE_SUPPLIER_ERROR` confirm blocking, `src/proxy.ts` + workspace proxy auth checks, and `PUBLIC_DEMO_MODE=true` session-scoped protection & upload rate limiting).
 - **ESLint (`npm run lint`):** Passed with `0` errors and `0` warnings.
-- **Production Build (`npm run build`):** `next build --webpack` compiled cleanly (`exit 0`) with `max-w-[440px]` modal CSS verified.
+- **Production Build (`npm run build`):** `next build --webpack` compiled cleanly (`exit 0`).
 - **Live Backend & Persistence Probes:** Confirmed MongoDB Atlas persistence, live `gemini-3.5-flash-lite` extraction subset, `GET /invoices` `200 OK`, and `DELETE` protection returning `409 REVIEWED_INVOICE_PROTECTED` against a `REVIEWED` record.
 - **Gap Disclosure:** Automated interactive end-to-end browser UI testing (clicking through upload, review edits, and the Delete modal inside a browser) was not completed after an earlier browser subagent stalled; all details and historical baseline snapshots are recorded in [`docs/VERIFICATION_LOG.md`](docs/VERIFICATION_LOG.md).
 

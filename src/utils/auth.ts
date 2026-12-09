@@ -5,8 +5,98 @@ import { AppError } from '@/utils/api-response';
 
 const LOCALHOST_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
 
+export const DEMO_SESSION_COOKIE_NAME = 'ig_demo_session';
+export const INTERNAL_PUBLIC_DEMO_HEADER = 'x-invoiceguard-public-demo';
+export const INTERNAL_DEMO_SESSION_HASH_HEADER = 'x-invoiceguard-demo-session-hash';
+
+export interface PublicDemoCallerContext {
+  isPublicDemoVisitor: boolean;
+  demoSessionHash: string | null;
+}
+
 function sha256Buffer(value: string): Buffer {
   return crypto.createHash('sha256').update(value, 'utf8').digest();
+}
+
+export function isPublicDemoModeEnabled(): boolean {
+  return process.env.PUBLIC_DEMO_MODE?.trim().toLowerCase() === 'true';
+}
+
+function getDemoSessionSigningKey(): Buffer {
+  const { DEMO_ACCESS_TOKEN } = getAuthEnv();
+  return sha256Buffer(`invoiceguard-public-demo-session:${DEMO_ACCESS_TOKEN}`);
+}
+
+export function hashDemoSessionId(sessionId: string): string {
+  return sha256Buffer(sessionId).toString('hex');
+}
+
+export function createSignedDemoSessionCookieValue(): {
+  sessionId: string;
+  sessionHash: string;
+  cookieValue: string;
+} {
+  const sessionId = crypto.randomBytes(18).toString('base64url');
+  const signature = crypto
+    .createHmac('sha256', getDemoSessionSigningKey())
+    .update(sessionId, 'utf8')
+    .digest('base64url');
+
+  return {
+    sessionId,
+    sessionHash: hashDemoSessionId(sessionId),
+    cookieValue: `${sessionId}.${signature}`,
+  };
+}
+
+export function verifySignedDemoSessionCookieValue(
+  cookieValue: string | null | undefined
+): { sessionId: string; sessionHash: string } | null {
+  if (!cookieValue) return null;
+  const dotIndex = cookieValue.indexOf('.');
+  if (dotIndex <= 0) return null;
+
+  const sessionId = cookieValue.slice(0, dotIndex).trim();
+  const providedSig = cookieValue.slice(dotIndex + 1).trim();
+  if (!sessionId || !providedSig) return null;
+
+  try {
+    const expectedSig = crypto
+      .createHmac('sha256', getDemoSessionSigningKey())
+      .update(sessionId, 'utf8')
+      .digest('base64url');
+    const providedBuf = Buffer.from(providedSig, 'utf8');
+    const expectedBuf = Buffer.from(expectedSig, 'utf8');
+    if (
+      providedBuf.length !== expectedBuf.length ||
+      !crypto.timingSafeEqual(providedBuf, expectedBuf)
+    ) {
+      return null;
+    }
+    return {
+      sessionId,
+      sessionHash: hashDemoSessionId(sessionId),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function getPublicDemoCallerContext(
+  request: NextRequest
+): PublicDemoCallerContext {
+  const isPublicDemoVisitor =
+    request.headers.get(INTERNAL_PUBLIC_DEMO_HEADER) === 'true';
+  const rawHash =
+    request.headers.get(INTERNAL_DEMO_SESSION_HASH_HEADER)?.trim() || null;
+
+  return {
+    isPublicDemoVisitor,
+    demoSessionHash:
+      isPublicDemoVisitor && rawHash && /^[a-f0-9]{64}$/i.test(rawHash)
+        ? rawHash
+        : null,
+  };
 }
 
 export function verifyDemoTokenMatch(providedToken: string): boolean {

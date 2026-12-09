@@ -33,6 +33,7 @@ export interface InvoiceDocument extends Document {
   discrepancyClassification: DiscrepancyClassification | null;
   reviewNotes: string | null;
   reviewedAt: Date | null;
+  demoSessionHash?: string | null;
   version: number;
   createdAt: Date;
   updatedAt: Date;
@@ -215,6 +216,7 @@ const invoiceSchema = new Schema<InvoiceDocument>(
     },
     reviewNotes: { type: String, default: null },
     reviewedAt: { type: Date, default: null },
+    demoSessionHash: { type: String, default: null, index: true },
     version: { type: Number, required: true, default: 1 },
   },
   {

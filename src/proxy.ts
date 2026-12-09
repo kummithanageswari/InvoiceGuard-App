@@ -2,17 +2,18 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   extractDemoToken,
   isLocalDevAuthBypassActive,
+  isPublicDemoModeEnabled,
   verifyDemoTokenMatch,
 } from '@/utils/auth';
 
 /**
  * Protects UI routes (/, /invoices, /invoices/[id]) and /api/workspace/*
- * when deployed publicly (outside explicitly configured local development mode)
- * using standard HTTP Basic / Bearer authorization — with zero extra UI pages.
+ * when deployed publicly (unless PUBLIC_DEMO_MODE=true or explicitly configured
+ * local development mode) using standard HTTP Basic / Bearer authorization.
  */
 export function proxy(request: NextRequest) {
   const host = request.headers.get('host');
-  if (isLocalDevAuthBypassActive(host)) {
+  if (isLocalDevAuthBypassActive(host) || isPublicDemoModeEnabled()) {
     return NextResponse.next();
   }
 

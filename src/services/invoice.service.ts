@@ -18,6 +18,7 @@ import type {
   ValidationSummary,
 } from '@/types/invoice.types';
 import { AppError } from '@/utils/api-response';
+import type { PublicDemoCallerContext } from '@/utils/auth';
 import { computeSha256 } from '@/utils/file-hash';
 import {
   normalizeInvoiceNumber,
@@ -182,6 +183,7 @@ export async function processUploadedInvoice(params: {
   filename: string;
   mimeType: SupportedMimeType;
   buffer: Buffer;
+  demoSessionHash?: string | null;
 }): Promise<InvoiceDto> {
   const fileHash = computeSha256(params.buffer);
   const extraction = await extractInvoiceWithGemini({
@@ -219,6 +221,7 @@ export async function processUploadedInvoice(params: {
     status,
     reviewNotes: null,
     reviewedAt: null,
+    demoSessionHash: params.demoSessionHash ?? null,
     version: 1,
   });
 
@@ -298,7 +301,8 @@ export async function getInvoiceById(id: string): Promise<InvoiceDto> {
 }
 
 export async function deleteInvoiceById(
-  id: string
+  id: string,
+  callerContext?: PublicDemoCallerContext
 ): Promise<{ deletedId: string }> {
   if (!mongoose.Types.ObjectId.isValid(id)) {
     throw new AppError(
@@ -310,7 +314,7 @@ export async function deleteInvoiceById(
 
   await connectToDatabase();
   const existing = await InvoiceModel.findById(id)
-    .select({ _id: 1, status: 1 })
+    .select({ _id: 1, status: 1, demoSessionHash: 1 })
     .lean();
 
   if (!existing) {
@@ -325,11 +329,28 @@ export async function deleteInvoiceById(
     );
   }
 
-  // Atomic filter prevents deleting an invoice that concurrently transitioned to REVIEWED.
-  const deleted = await InvoiceModel.findOneAndDelete({
+  if (callerContext?.isPublicDemoVisitor) {
+    const ownerHash = existing.demoSessionHash ?? null;
+    if (!ownerHash || !callerContext.demoSessionHash || ownerHash !== callerContext.demoSessionHash) {
+      throw new AppError(
+        'RECORD_PROTECTED_IN_PUBLIC_DEMO',
+        'Existing invoice records are protected against unauthorized deletion in public demo mode. Only unconfirmed invoices uploaded in your current browser session may be deleted.',
+        403
+      );
+    }
+  }
+
+  // Atomic filter prevents deleting an invoice that concurrently transitioned to REVIEWED
+  // or deleting a record owned outside the public demo caller's session.
+  const deleteFilter: Record<string, unknown> = {
     _id: existing._id,
     status: { $ne: 'REVIEWED' },
-  }).lean();
+  };
+  if (callerContext?.isPublicDemoVisitor && callerContext.demoSessionHash) {
+    deleteFilter.demoSessionHash = callerContext.demoSessionHash;
+  }
+
+  const deleted = await InvoiceModel.findOneAndDelete(deleteFilter).lean();
 
   if (!deleted) {
     const latest = await InvoiceModel.findById(id).select({ status: 1 }).lean();
@@ -348,7 +369,8 @@ export async function deleteInvoiceById(
 
 export async function reviewInvoice(
   id: string,
-  input: ReviewRequestInput
+  input: ReviewRequestInput,
+  callerContext?: PublicDemoCallerContext
 ): Promise<InvoiceDto> {
   if (!mongoose.Types.ObjectId.isValid(id)) {
     throw new AppError(
@@ -362,6 +384,17 @@ export async function reviewInvoice(
   const existing = await InvoiceModel.findById(id);
   if (!existing) {
     throw new AppError('INVOICE_NOT_FOUND', `Invoice "${id}" was not found.`, 404);
+  }
+
+  if (callerContext?.isPublicDemoVisitor) {
+    const ownerHash = existing.demoSessionHash ?? null;
+    if (!ownerHash || !callerContext.demoSessionHash || ownerHash !== callerContext.demoSessionHash) {
+      throw new AppError(
+        'RECORD_PROTECTED_IN_PUBLIC_DEMO',
+        'Existing invoice records are protected against unauthorized modification in public demo mode. Upload a new synthetic invoice to test corrections, revalidation, hold, or confirmation.',
+        403
+      );
+    }
   }
 
   if (input.expectedVersion !== undefined && existing.version !== input.expectedVersion) {
@@ -385,10 +418,17 @@ export async function reviewInvoice(
     );
   }
 
-  if (existing.status === 'REVIEWED' && input.action === 'confirm') {
+  if (existing.status === 'REVIEWED') {
+    if (input.action === 'confirm') {
+      throw new AppError(
+        'ALREADY_REVIEWED',
+        'This invoice has already been confirmed as REVIEWED.',
+        409
+      );
+    }
     throw new AppError(
-      'ALREADY_REVIEWED',
-      'This invoice has already been confirmed as REVIEWED.',
+      'REVIEWED_INVOICE_PROTECTED',
+      'Confirmed REVIEWED invoices cannot be modified to preserve audit history.',
       409
     );
   }

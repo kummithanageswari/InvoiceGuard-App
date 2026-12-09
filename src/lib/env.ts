@@ -79,16 +79,41 @@ const rateLimitWindowSchema = z.coerce
   .optional()
   .default(60000);
 
+const publicDemoModeSchema = z
+  .enum(['true', 'false'])
+  .optional()
+  .default('false')
+  .transform((val) => val === 'true');
+
+const publicUploadRateLimitMaxSchema = z.coerce
+  .number()
+  .int()
+  .min(1)
+  .max(1000)
+  .optional()
+  .default(10);
+
+const publicUploadRateLimitWindowSchema = z.coerce
+  .number()
+  .int()
+  .min(1000)
+  .max(3600000)
+  .optional()
+  .default(600000);
+
 const envSchema = z.object({
   MONGODB_URI: mongoUriSchema,
   MONGODB_DB_NAME: mongoDbNameSchema,
   GEMINI_API_KEY: geminiApiKeySchema,
   GEMINI_MODEL: geminiModelSchema,
   DEMO_ACCESS_TOKEN: demoTokenSchema,
+  PUBLIC_DEMO_MODE: publicDemoModeSchema,
   FINANCIAL_TOLERANCE_GBP: financialToleranceSchema,
   GEMINI_TIMEOUT_MS: geminiTimeoutSchema,
   RATE_LIMIT_MAX_REQUESTS: rateLimitMaxSchema,
   RATE_LIMIT_WINDOW_MS: rateLimitWindowSchema,
+  PUBLIC_UPLOAD_RATE_LIMIT_MAX: publicUploadRateLimitMaxSchema,
+  PUBLIC_UPLOAD_RATE_LIMIT_WINDOW_MS: publicUploadRateLimitWindowSchema,
 });
 
 export type AppEnv = z.infer<typeof envSchema>;
@@ -120,10 +145,16 @@ export function getEnv(): AppEnv {
     GEMINI_API_KEY: process.env.GEMINI_API_KEY,
     GEMINI_MODEL: process.env.GEMINI_MODEL,
     DEMO_ACCESS_TOKEN: process.env.DEMO_ACCESS_TOKEN,
+    PUBLIC_DEMO_MODE:
+      process.env.PUBLIC_DEMO_MODE?.trim().toLowerCase() || undefined,
     FINANCIAL_TOLERANCE_GBP: process.env.FINANCIAL_TOLERANCE_GBP || undefined,
     GEMINI_TIMEOUT_MS: process.env.GEMINI_TIMEOUT_MS || undefined,
     RATE_LIMIT_MAX_REQUESTS: process.env.RATE_LIMIT_MAX_REQUESTS || undefined,
     RATE_LIMIT_WINDOW_MS: process.env.RATE_LIMIT_WINDOW_MS || undefined,
+    PUBLIC_UPLOAD_RATE_LIMIT_MAX:
+      process.env.PUBLIC_UPLOAD_RATE_LIMIT_MAX || undefined,
+    PUBLIC_UPLOAD_RATE_LIMIT_WINDOW_MS:
+      process.env.PUBLIC_UPLOAD_RATE_LIMIT_WINDOW_MS || undefined,
   });
 }
 
@@ -182,6 +213,31 @@ export function getRateLimitEnv(): {
       RATE_LIMIT_WINDOW_MS: process.env.RATE_LIMIT_WINDOW_MS || undefined,
     }
   );
+}
+
+export function getPublicUploadRateLimitEnv(): {
+  PUBLIC_UPLOAD_RATE_LIMIT_MAX: number;
+  PUBLIC_UPLOAD_RATE_LIMIT_WINDOW_MS: number;
+} {
+  return parseOrThrow(
+    z.object({
+      PUBLIC_UPLOAD_RATE_LIMIT_MAX: publicUploadRateLimitMaxSchema,
+      PUBLIC_UPLOAD_RATE_LIMIT_WINDOW_MS: publicUploadRateLimitWindowSchema,
+    }),
+    {
+      PUBLIC_UPLOAD_RATE_LIMIT_MAX:
+        process.env.PUBLIC_UPLOAD_RATE_LIMIT_MAX || undefined,
+      PUBLIC_UPLOAD_RATE_LIMIT_WINDOW_MS:
+        process.env.PUBLIC_UPLOAD_RATE_LIMIT_WINDOW_MS || undefined,
+    }
+  );
+}
+
+export function getPublicDemoModeEnv(): { PUBLIC_DEMO_MODE: boolean } {
+  return parseOrThrow(z.object({ PUBLIC_DEMO_MODE: publicDemoModeSchema }), {
+    PUBLIC_DEMO_MODE:
+      process.env.PUBLIC_DEMO_MODE?.trim().toLowerCase() || undefined,
+  });
 }
 
 export function getEnvHealthStatus(): {

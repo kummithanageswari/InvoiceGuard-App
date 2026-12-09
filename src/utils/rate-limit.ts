@@ -1,5 +1,8 @@
 import type { NextRequest } from 'next/server';
-import { getRateLimitEnv } from '@/lib/env';
+import {
+  getPublicUploadRateLimitEnv,
+  getRateLimitEnv,
+} from '@/lib/env';
 import { AppError } from '@/utils/api-response';
 
 interface RateLimitBucket {
@@ -41,13 +44,36 @@ export function resetRateLimitStore(): void {
   store.clear();
 }
 
+export interface EnforceRateLimitOptions {
+  publicDemoMode?: boolean;
+}
+
 export function enforceRateLimit(
   request: NextRequest,
-  bucketPrefix = 'api'
+  bucketPrefix = 'api',
+  options?: EnforceRateLimitOptions
 ): RateLimitResult {
-  const { RATE_LIMIT_MAX_REQUESTS, RATE_LIMIT_WINDOW_MS } = getRateLimitEnv();
+  const isPublicUpload =
+    Boolean(options?.publicDemoMode) && bucketPrefix === 'extract';
+  const { maxRequests, windowMs } = isPublicUpload
+    ? (() => {
+        const publicLimits = getPublicUploadRateLimitEnv();
+        return {
+          maxRequests: publicLimits.PUBLIC_UPLOAD_RATE_LIMIT_MAX,
+          windowMs: publicLimits.PUBLIC_UPLOAD_RATE_LIMIT_WINDOW_MS,
+        };
+      })()
+    : (() => {
+        const standardLimits = getRateLimitEnv();
+        return {
+          maxRequests: standardLimits.RATE_LIMIT_MAX_REQUESTS,
+          windowMs: standardLimits.RATE_LIMIT_WINDOW_MS,
+        };
+      })();
+
   const now = Date.now();
-  const key = `${bucketPrefix}:${getClientIdentifier(request)}`;
+  const effectivePrefix = isPublicUpload ? 'public-extract' : bucketPrefix;
+  const key = `${effectivePrefix}:${getClientIdentifier(request)}`;
 
   // Periodic cleanup of expired buckets to keep memory bounded
   if (store.size > 5000) {
@@ -62,30 +88,32 @@ export function enforceRateLimit(
   if (!existing || existing.resetAt <= now) {
     const fresh: RateLimitBucket = {
       count: 1,
-      resetAt: now + RATE_LIMIT_WINDOW_MS,
+      resetAt: now + windowMs,
     };
     store.set(key, fresh);
     return {
-      limit: RATE_LIMIT_MAX_REQUESTS,
-      remaining: Math.max(0, RATE_LIMIT_MAX_REQUESTS - 1),
+      limit: maxRequests,
+      remaining: Math.max(0, maxRequests - 1),
       resetAt: fresh.resetAt,
     };
   }
 
   existing.count += 1;
-  if (existing.count > RATE_LIMIT_MAX_REQUESTS) {
+  if (existing.count > maxRequests) {
     const retryAfterSec = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
     throw new AppError(
       'RATE_LIMITED',
-      `Rate limit exceeded. Try again in ${retryAfterSec} second(s).`,
+      isPublicUpload
+        ? `Public demo upload limit reached (${maxRequests} uploads per window). Try again in ${retryAfterSec} second(s).`
+        : `Rate limit exceeded. Try again in ${retryAfterSec} second(s).`,
       429,
       { retryAfterSeconds: retryAfterSec }
     );
   }
 
   return {
-    limit: RATE_LIMIT_MAX_REQUESTS,
-    remaining: Math.max(0, RATE_LIMIT_MAX_REQUESTS - existing.count),
+    limit: maxRequests,
+    remaining: Math.max(0, maxRequests - existing.count),
     resetAt: existing.resetAt,
   };
 }

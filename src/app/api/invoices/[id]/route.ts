@@ -1,7 +1,10 @@
 import type { NextRequest } from 'next/server';
 import { deleteInvoiceById, getInvoiceById } from '@/services/invoice.service';
 import { handleRouteError, ok } from '@/utils/api-response';
-import { assertDemoAccess } from '@/utils/auth';
+import {
+  assertDemoAccess,
+  getPublicDemoCallerContext,
+} from '@/utils/auth';
 import { enforceRateLimit } from '@/utils/rate-limit';
 
 export const runtime = 'nodejs';
@@ -34,9 +37,10 @@ export async function DELETE(
   try {
     const rate = enforceRateLimit(request, 'delete');
     assertDemoAccess(request);
+    const callerContext = getPublicDemoCallerContext(request);
 
     const { id } = await context.params;
-    const result = await deleteInvoiceById(id);
+    const result = await deleteInvoiceById(id, callerContext);
 
     return ok('Invoice deleted successfully', result, 200, {
       'X-RateLimit-Limit': String(rate.limit),

@@ -2,7 +2,10 @@ import type { NextRequest } from 'next/server';
 import { reviewRequestSchema } from '@/schemas/review.schema';
 import { reviewInvoice } from '@/services/invoice.service';
 import { AppError, handleRouteError, ok } from '@/utils/api-response';
-import { assertDemoAccess } from '@/utils/auth';
+import {
+  assertDemoAccess,
+  getPublicDemoCallerContext,
+} from '@/utils/auth';
 import { enforceRateLimit } from '@/utils/rate-limit';
 
 export const runtime = 'nodejs';
@@ -15,6 +18,7 @@ export async function PATCH(
   try {
     const rate = enforceRateLimit(request, 'review');
     assertDemoAccess(request);
+    const callerContext = getPublicDemoCallerContext(request);
 
     const { id } = await context.params;
 
@@ -30,7 +34,7 @@ export async function PATCH(
     }
 
     const parsed = reviewRequestSchema.parse(body);
-    const updated = await reviewInvoice(id, parsed);
+    const updated = await reviewInvoice(id, parsed, callerContext);
 
     const messageByAction = {
       revalidate: 'Invoice revalidated successfully',

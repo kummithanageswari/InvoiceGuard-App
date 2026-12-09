@@ -11,7 +11,11 @@ import {
 import { POST as workspaceExtractRoute } from '@/app/api/workspace/invoices/extract/route';
 import { PATCH as workspaceReviewRoute } from '@/app/api/workspace/invoices/[id]/review/route';
 import { proxy } from '@/proxy';
-import { isLocalDevAuthBypassActive } from '@/utils/auth';
+import {
+  DEMO_SESSION_COOKIE_NAME,
+  isLocalDevAuthBypassActive,
+  isPublicDemoModeEnabled,
+} from '@/utils/auth';
 import * as mongodbModule from '@/lib/mongodb';
 import { InvoiceModel } from '@/models/Invoice';
 import * as duplicateService from '@/services/duplicate.service';
@@ -889,5 +893,267 @@ describe('Human verification and review workflow', () => {
       { params: Promise.resolve({ id: invoiceId }) }
     );
     expect(crossOriginDelete.status).toBe(403);
+  });
+
+  it('supports PUBLIC_DEMO_MODE=true without browser auth while protecting existing records and enforcing upload rate limits', async () => {
+    const publicHeaders = {
+      origin: 'https://invoiceguard-demo.vercel.app',
+      host: 'invoiceguard-demo.vercel.app',
+    };
+
+    // 1. Defaults to false when unset
+    delete process.env.PUBLIC_DEMO_MODE;
+    expect(isPublicDemoModeEnabled()).toBe(false);
+
+    // 2. Enable PUBLIC_DEMO_MODE=true
+    vi.stubEnv('PUBLIC_DEMO_MODE', 'true');
+    vi.stubEnv('PUBLIC_UPLOAD_RATE_LIMIT_MAX', '2');
+    vi.stubEnv('PUBLIC_UPLOAD_RATE_LIMIT_WINDOW_MS', '600000');
+    expect(isPublicDemoModeEnabled()).toBe(true);
+
+    // UI pages and workspace reads pass proxy without Basic Auth
+    const publicRootRes = proxy(
+      new NextRequest('https://invoiceguard-demo.vercel.app/', {
+        headers: { host: 'invoiceguard-demo.vercel.app' },
+      })
+    );
+    expect(publicRootRes.status).toBe(200);
+
+    const publicHistoryPageRes = proxy(
+      new NextRequest('https://invoiceguard-demo.vercel.app/invoices', {
+        headers: { host: 'invoiceguard-demo.vercel.app' },
+      })
+    );
+    expect(publicHistoryPageRes.status).toBe(200);
+
+    vi.spyOn(InvoiceModel, 'find').mockReturnValue({
+      sort: vi.fn().mockReturnValue({
+        skip: vi.fn().mockReturnValue({
+          limit: vi.fn().mockReturnValue({
+            lean: vi.fn().mockResolvedValue([]),
+          }),
+        }),
+      }),
+    } as unknown as ReturnType<typeof InvoiceModel.find>);
+    vi.spyOn(InvoiceModel, 'countDocuments').mockResolvedValue(0);
+
+    const publicWorkspaceList = await workspaceListRoute(
+      new NextRequest('https://invoiceguard-demo.vercel.app/api/workspace/invoices', {
+        method: 'GET',
+        headers: { host: 'invoiceguard-demo.vercel.app' },
+      })
+    );
+    expect(publicWorkspaceList.status).toBe(200);
+
+    // 3. Direct REST API endpoints still enforce token auth even in PUBLIC_DEMO_MODE=true
+    const directUnauthDelete = await deleteInvoiceRoute(
+      new NextRequest(`https://invoiceguard-demo.vercel.app/api/invoices/${invoiceId}`, {
+        method: 'DELETE',
+      }),
+      { params: Promise.resolve({ id: invoiceId }) }
+    );
+    expect(directUnauthDelete.status).toBe(401);
+
+    // 4. Existing baseline records (no demoSessionHash) cannot be modified or deleted by public visitors
+    const baselineValidation = validateInvoiceData(FIXTURE_CLEAN_INVOICE);
+    vi.spyOn(InvoiceModel, 'findById').mockImplementation((() => ({
+      _id: invoiceId,
+      originalFilename: 'baseline.pdf',
+      fileMimeType: 'application/pdf',
+      fileHash: 'a'.repeat(64),
+      extractedData: FIXTURE_CLEAN_INVOICE,
+      correctedData: null,
+      normalizedVendorName: 'abc office supplies ltd.',
+      normalizedInvoiceNumber: 'inv-2026-001',
+      validation: baselineValidation,
+      duplicateMatches: [],
+      status: 'BLOCKED',
+      reviewNotes: null,
+      reviewedAt: null,
+      demoSessionHash: null,
+      version: 1,
+      createdAt: baseUpdatedAt,
+      updatedAt: baseUpdatedAt,
+      select: vi.fn().mockReturnValue({
+        lean: vi.fn().mockResolvedValue({
+          _id: invoiceId,
+          status: 'BLOCKED',
+          demoSessionHash: null,
+        }),
+      }),
+    })) as unknown as typeof InvoiceModel.findById);
+
+    const baselinePatchRes = await workspaceReviewRoute(
+      new NextRequest(
+        `https://invoiceguard-demo.vercel.app/api/workspace/invoices/${invoiceId}/review`,
+        {
+          method: 'PATCH',
+          headers: { ...publicHeaders, 'content-type': 'application/json' },
+          body: JSON.stringify({ action: 'hold', reviewNotes: 'Attempt edit' }),
+        }
+      ),
+      { params: Promise.resolve({ id: invoiceId }) }
+    );
+    const baselinePatchJson = await baselinePatchRes.json();
+    expect(baselinePatchRes.status).toBe(403);
+    expect(baselinePatchJson.error.code).toBe('RECORD_PROTECTED_IN_PUBLIC_DEMO');
+
+    const baselineDeleteRes = await workspaceDeleteRoute(
+      new NextRequest(
+        `https://invoiceguard-demo.vercel.app/api/workspace/invoices/${invoiceId}`,
+        {
+          method: 'DELETE',
+          headers: publicHeaders,
+        }
+      ),
+      { params: Promise.resolve({ id: invoiceId }) }
+    );
+    const baselineDeleteJson = await baselineDeleteRes.json();
+    expect(baselineDeleteRes.status).toBe(403);
+    expect(baselineDeleteJson.error.code).toBe('RECORD_PROTECTED_IN_PUBLIC_DEMO');
+
+    // 5. Public upload mints signed HttpOnly session cookie, scopes newly created upload, and rate-limits excess uploads
+    vi.spyOn(extractionService, 'extractInvoiceWithGemini').mockResolvedValue({
+      data: FIXTURE_CLEAN_INVOICE,
+      model: 'gemini-2.5-flash',
+      durationMs: 42,
+    });
+    vi.spyOn(duplicateService, 'detectDuplicates').mockResolvedValue({
+      hasDuplicates: false,
+      hasExactFileDuplicate: false,
+      hasBusinessDuplicate: false,
+      hasReviewedDuplicate: false,
+      matches: [],
+      scopeNote: 'local',
+    });
+
+    let storedSessionHash: string | null = null;
+    vi.spyOn(InvoiceModel, 'create').mockImplementation(
+      async (doc: Record<string, unknown>) => {
+        storedSessionHash = (doc.demoSessionHash as string | null) ?? null;
+        return {
+          ...doc,
+          _id: invoiceId,
+          createdAt: baseUpdatedAt,
+          updatedAt: baseUpdatedAt,
+        } as unknown as Awaited<ReturnType<typeof InvoiceModel.create>>;
+      }
+    );
+
+    const makeUploadReq = (cookieHeader?: string) => {
+      const fd = new FormData();
+      fd.append(
+        'file',
+        new File([new Uint8Array(buildMinimalPdfBuffer('INV-DEMO-1'))], 'demo.pdf', {
+          type: 'application/pdf',
+        })
+      );
+      return new NextRequest('https://invoiceguard-demo.vercel.app/api/workspace/invoices/extract', {
+        method: 'POST',
+        headers: {
+          ...publicHeaders,
+          ...(cookieHeader ? { cookie: cookieHeader } : {}),
+        },
+        body: fd,
+      });
+    };
+
+    const upload1Res = await workspaceExtractRoute(makeUploadReq());
+    const upload1Json = await upload1Res.json();
+    expect(upload1Res.status).toBe(201);
+    expect(upload1Json.data.demoSessionHash).toBeUndefined();
+    expect(storedSessionHash).toMatch(/^[a-f0-9]{64}$/);
+
+    const issuedCookie = upload1Res.cookies.get(DEMO_SESSION_COOKIE_NAME);
+    expect(issuedCookie?.value).toBeTruthy();
+    expect(issuedCookie?.httpOnly).toBe(true);
+
+    // Owner with signed cookie can confirm/review their session's own upload
+    const sessionOwnedDoc = {
+      _id: invoiceId,
+      originalFilename: 'demo.pdf',
+      fileMimeType: 'application/pdf',
+      fileHash: '9'.repeat(64),
+      extractedData: FIXTURE_CLEAN_INVOICE,
+      correctedData: null,
+      normalizedVendorName: 'abc office supplies ltd.',
+      normalizedInvoiceNumber: 'inv-2026-001',
+      validation: baselineValidation,
+      duplicateMatches: [],
+      status: 'READY_FOR_REVIEW',
+      reviewNotes: null,
+      reviewedAt: null,
+      demoSessionHash: storedSessionHash,
+      version: 1,
+      createdAt: baseUpdatedAt,
+      updatedAt: baseUpdatedAt,
+    };
+    vi.spyOn(InvoiceModel, 'findById').mockResolvedValue(
+      sessionOwnedDoc as unknown as Awaited<ReturnType<typeof InvoiceModel.findById>>
+    );
+    vi.spyOn(InvoiceModel, 'findOneAndUpdate').mockResolvedValue({
+      ...sessionOwnedDoc,
+      status: 'REVIEWED',
+      reviewedAt: new Date('2026-12-08T10:00:00.000Z'),
+      version: 2,
+    } as unknown as Awaited<ReturnType<typeof InvoiceModel.findOneAndUpdate>>);
+
+    const ownConfirmRes = await workspaceReviewRoute(
+      new NextRequest(
+        `https://invoiceguard-demo.vercel.app/api/workspace/invoices/${invoiceId}/review`,
+        {
+          method: 'PATCH',
+          headers: {
+            ...publicHeaders,
+            'content-type': 'application/json',
+            cookie: `${DEMO_SESSION_COOKIE_NAME}=${issuedCookie!.value}`,
+          },
+          body: JSON.stringify({
+            action: 'confirm',
+            confirmVerification: true,
+            expectedVersion: 1,
+          }),
+        }
+      ),
+      { params: Promise.resolve({ id: invoiceId }) }
+    );
+    expect(ownConfirmRes.status).toBe(200);
+
+    // Confirmed REVIEWED records cannot be downgraded back to ON_HOLD
+    vi.spyOn(InvoiceModel, 'findById').mockResolvedValue({
+      ...sessionOwnedDoc,
+      status: 'REVIEWED',
+      version: 2,
+    } as unknown as Awaited<ReturnType<typeof InvoiceModel.findById>>);
+
+    const downgradeRes = await workspaceReviewRoute(
+      new NextRequest(
+        `https://invoiceguard-demo.vercel.app/api/workspace/invoices/${invoiceId}/review`,
+        {
+          method: 'PATCH',
+          headers: {
+            ...publicHeaders,
+            'content-type': 'application/json',
+            cookie: `${DEMO_SESSION_COOKIE_NAME}=${issuedCookie!.value}`,
+          },
+          body: JSON.stringify({ action: 'hold', expectedVersion: 2 }),
+        }
+      ),
+      { params: Promise.resolve({ id: invoiceId }) }
+    );
+    expect(downgradeRes.status).toBe(409);
+
+    // Public upload rate limiting blocks 3rd upload when PUBLIC_UPLOAD_RATE_LIMIT_MAX=2
+    const upload2Res = await workspaceExtractRoute(
+      makeUploadReq(`${DEMO_SESSION_COOKIE_NAME}=${issuedCookie!.value}`)
+    );
+    expect(upload2Res.status).toBe(201);
+
+    const upload3Res = await workspaceExtractRoute(
+      makeUploadReq(`${DEMO_SESSION_COOKIE_NAME}=${issuedCookie!.value}`)
+    );
+    const upload3Json = await upload3Res.json();
+    expect(upload3Res.status).toBe(429);
+    expect(upload3Json.error.code).toBe('RATE_LIMITED');
   });
 });

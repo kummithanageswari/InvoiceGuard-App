@@ -1,7 +1,10 @@
 import type { NextRequest } from 'next/server';
 import { processUploadedInvoice } from '@/services/invoice.service';
 import { AppError, handleRouteError, ok } from '@/utils/api-response';
-import { assertDemoAccess } from '@/utils/auth';
+import {
+  assertDemoAccess,
+  getPublicDemoCallerContext,
+} from '@/utils/auth';
 import {
   FileValidationError,
   validateUploadedFileBuffer,
@@ -14,8 +17,11 @@ export const maxDuration = 60;
 
 export async function POST(request: NextRequest) {
   try {
-    const rate = enforceRateLimit(request, 'extract');
     assertDemoAccess(request);
+    const callerContext = getPublicDemoCallerContext(request);
+    const rate = enforceRateLimit(request, 'extract', {
+      publicDemoMode: callerContext.isPublicDemoVisitor,
+    });
 
     const contentType = request.headers.get('content-type') ?? '';
     if (!contentType.toLowerCase().includes('multipart/form-data')) {
@@ -85,6 +91,7 @@ export async function POST(request: NextRequest) {
       filename: validated.filename,
       mimeType: validated.mimeType,
       buffer: validated.buffer,
+      demoSessionHash: callerContext.demoSessionHash,
     });
 
     return ok('Invoice processed successfully', invoice, 201, {

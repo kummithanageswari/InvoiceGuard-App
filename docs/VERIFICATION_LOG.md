@@ -1,0 +1,81 @@
+# Verification Log
+
+Last updated: 2026-12-08
+
+---
+
+## 1. Latest Verified Automated Results (Current Submission State)
+
+Observed after all code changes (including generalized extraction/validation, `src/proxy.ts`, workspace BFF authorization, supplier-error/duplicate bypass locks, `DELETE /api/invoices/[id]`, and the React Portal Delete modal fix):
+
+| Check | Command | Result | Scope & Notes |
+|---|---|---|---|
+| **TypeScript Strict Check** | `npm run typecheck` (`tsc --noEmit`) | **PASSED** (`exit 0`) | Full `src/` and `tests/` verified with `strict: true`, `noUncheckedIndexedAccess: true`. |
+| **Automated Test Suite** | `npm run test` (`vitest run`) | **PASSED** (`4` files, **`40/40` tests**) | Mocked unit & route-handler tests: `tests/validation.test.ts` (`14`), `tests/duplicates.test.ts` (`7`), `tests/extraction.test.ts` (`9`), `tests/review.test.ts` (`10`, covering `DELETE /api/invoices/[id]` auth/`400`/`409 REVIEWED_INVOICE_PROTECTED`/atomic delete, duplicate & `GENUINE_SUPPLIER_ERROR` confirm blocking, and `src/proxy.ts` + `/api/workspace/*` auth checks). |
+| **ESLint** | `npm run lint` (`eslint .`) | **PASSED** (`0` errors, `0` warnings) | `eslint-config-next/core-web-vitals` + `eslint-config-next/typescript`. |
+| **Production Build** | `npm run build` (`next build --webpack`) | **PASSED** (`exit 0`) | Built `/`, `/invoices`, `/invoices/[id]`, `Proxy (Middleware)`, `/api/health`, `/api/invoices*`, `/api/workspace/invoices*`, and confirmed `440px` modal CSS compiled cleanly. |
+| **Live Local Server & Delete Guard Probe** | `GET /invoices`, `DELETE /api/workspace/invoices/<reviewed-id>` | **PASSED** | Live dev server confirmed `GET /invoices` `200 OK` and `DELETE` against an existing `REVIEWED` record returned `409 REVIEWED_INVOICE_PROTECTED`. |
+
+### Note on Windows Turbopack Build
+Running `next build` with default Turbopack on Windows without Developer Mode failed with `os error 5 (Access is denied)` when creating a `.next/node_modules/mongoose-*` junction point for `serverExternalPackages`. Configuring `"build": "next build --webpack"` resolved the build cleanly.
+
+### Incomplete Verification Disclosure (Interactive Browser UI Testing)
+- An earlier automated browser subagent session stalled and was canceled before completing interactive end-to-end click-through across `/`, `/invoices`, and `/invoices/[id]`.
+- After adding the Invoice History Delete confirmation modal (`createPortal(..., document.body)`, `w-full max-w-[440px]`), automated browser clicking was intentionally skipped per instruction, so **interactive browser UI execution of the modal and end-to-end upload/edit flows was not verified by an automated browser run** (backend routes, TypeScript/CSS compilation, and SSR HTTP responses were verified directly).
+
+---
+
+## 2. Historical Live Gemini API & MongoDB Atlas Verification (Phase 1 Baseline — Historical Snapshot)
+
+*(Historical baseline recorded earlier during initial backend verification using `GEMINI_MODEL=gemini-3.5-flash` and synthetic fixtures under `tests/fixtures/`.)*
+
+### Historical Health & Connectivity
+- `GET /api/health?checkGemini=true` -> **`200 OK`**
+  - `database`: `{ status: "up", latencyMs: 28 }`
+  - `gemini`: `{ status: "up", model: "gemini-3.5-flash", supportsDocumentInput: true, supportsStructuredOutput: true }`
+
+### Historical Live Synthetic Document Extraction Matrix (Expected vs. Actual)
+
+| Scenario & Synthetic Fixture | Historical Record ID | Expected Values | Actual Gemini Extracted Values | Extraction Mistakes / Observations | Historical Validation & Duplicate Outcome |
+|---|---|---|---|---|---|
+| **1. Clean invoice (no existing duplicates)**<br>`tests/fixtures/verify-07-clean-no-dup.pdf` | `6b17aa97e90530590f8fa78f` | Vendor: `Cotswold Water Infrastructure Ltd.`<br>Inv#: `CWI-2026-9904`<br>Dates: `2026-12-05` / `2027-01-04`<br>Subtotal: `400.00`, Tax: `80.00`, Total: `480.00` | Exact match on vendor, address, `CWI-2026-9904`, dates, `PO-66190`, `GBP`, 2 line items (`240.00`, `160.00`), `400.00`, `80.00`, `480.00`. | None. | `validation.overallState`: `passed` (11/11 checks)<br>`duplicateCheck.hasDuplicates`: `false`<br>Initial status: `READY_FOR_REVIEW` |
+| **2. Incorrect total invoice**<br>`tests/fixtures/verify-02-wrong-total.pdf` | `6b17a9644c86c6098bb5f90c` | Vendor: `Midlands Fleet Workshop Ltd.`<br>Inv#: `MFW-00319`<br>Subtotal: `250.00`, Tax: `50.00`, Printed Total: `340.00` (expected `300.00`) | Exact match: preserved `MFW-00319` and printed `totalAmount: "340.00"`, `subtotal: "250.00"`, `taxAmount: "50.00"`, 2 line items (`180.00`, `70.00`). | None; Gemini added an `extractionWarnings` note about the mismatch without altering `340.00`. | `TOTAL_MISMATCH` (`expected: "300.00"`, `actual: "340.00"`), `errorCount: 1`<br>Initial status: `BLOCKED` |
+| **3. Missing invoice number**<br>`tests/fixtures/verify-03-missing-invoice-number.pdf` | `6b17aaf6e90530590f8fa791` | Vendor: `Oakwood Grounds Care Ltd.`<br>Inv#: `null`<br>Subtotal: `300.00`, Tax: `60.00`, Total: `360.00` | Exact match: `invoiceNumber: null`, `vendorName: "Oakwood Grounds Care Ltd."`, `300.00`, `60.00`, `360.00`. | None; `uncertainFields` left `[]` rather than flagging missing `invoiceNumber`, caught deterministically by validation. | `MISSING_REQUIRED_FIELD` (`field: "invoiceNumber"`), `errorCount: 1`<br>Initial status: `BLOCKED` |
+| **4. Realistic blurry & rotated scan (`-3.5°` PNG)**<br>`tests/fixtures/verify-04-blurry-rotated-scan.png` | `6b17a99d4c86c6098bb5f90d` | Vendor: `Severn Valley Printing Services`<br>Inv#: `SVP-00075`<br>Dates: `2026-12-01` / `2026-12-31`<br>Line: `1000 × 0.15 = 150.00`<br>Tax: `30.00`, Total: `180.00` | Exact match on all fields including `SVP-00075`, faint address, `1000 × 0.15 = 150.00`, `30.00`, `180.00`. | None on text; Gemini did not mark the faded address in `uncertainFields`. | `validation.overallState`: `passed`<br>`duplicateCheck.hasDuplicates`: `false`<br>Initial status: `READY_FOR_REVIEW` |
+| **5. Rescanned duplicate (`+2.2°` PNG)**<br>`tests/fixtures/verify-05-rescanned-duplicate.png` | `6b17ab27e90530590f8fa792` | Same business identifiers as previously `REVIEWED` synthetic record (`Thames Valley Civil Supplies Ltd.`, `TVCS-2026-8801`), different SHA-256 hash | Exact match on `Thames Valley Civil Supplies Ltd.`, `TVCS-2026-8801`, `450.00`, `90.00`, `540.00`; PNG hash differed from PDF hash. | None. | Level 2 `BUSINESS_IDENTIFIER` match against `REVIEWED` record<br>`EXACT_FILE` not triggered<br>Initial status: `BLOCKED` |
+| **6. Multi-page PDF (2 pages)**<br>`tests/fixtures/verify-06-multipage.pdf` | `6b17a9c44c86c6098bb5f90e` | Vendor: `Albion IT Infrastructure Ltd`<br>Inv#: `ALB-2026-410`<br>3 line items across pages 1 & 2 (`700.00`, `450.00`, `300.00`)<br>Subtotal: `1450.00`, Tax: `290.00`, Total: `1740.00` | Exact match across both pages: all 3 line items, `ALB-2026-410`, `PO-77500`, `1450.00`, `290.00`, `1740.00`. | None. | `validation.overallState`: `passed`<br>`duplicateCheck.hasDuplicates`: `false`<br>Initial status: `READY_FOR_REVIEW` |
+| **7. Exact-file duplicate (renamed PDF)**<br>`cotswold-exact-copy.pdf` (same bytes as `verify-07-clean-no-dup.pdf`) | `6b17aacae90530590f8fa790` | Same SHA-256 as `REVIEWED` invoice `6b17aa97e90530590f8fa78f` | Exact match on all fields and `fileHash`. | None. | Level 1 `EXACT_FILE` + Level 2 `BUSINESS_IDENTIFIER` match against `REVIEWED` record<br>Initial status: `BLOCKED` |
+
+### Historical Issues Discovered & Fixes Applied
+1. **Model Retirement Handling (`gemini-2.5-flash`):** `models.get` succeeded for `gemini-2.5-flash`, while `generateContent` returned `404 NOT_FOUND` (`"no longer available to new users"`). Updated [extraction.service.ts](file:///C:/Users/me/.gemini/antigravity/scratch/invoiceguard/src/services/extraction.service.ts) to classify `NOT_FOUND` / `"no longer available"` as `GeminiConfigurationError` (`502`).
+2. **Gemini Timeout Margin & Hanging Models:** Under `GEMINI_TIMEOUT_MS=30000`, three requests during the initial batch hit `504 AI_EXTRACTION_TIMEOUT`. Later testing with `gemini-3.5-flash` also timed out at `60000 ms`, whereas `gemini-3.5-flash-lite` responded in ~`1.8–6.3 s`. Updated default `GEMINI_TIMEOUT_MS` to `55000` (configurable up to `120000` locally in `.env`), with single-shot `generateContent` (no retry loops).
+3. **Mongoose Subdocument POJO Bug:** Live `PATCH /api/invoices/[id]/review` with partial `correctedData` initially threw `400 VALIDATION_ERROR` (`Unrecognized keys: "__parentArray", "$__"` on `lineItems`). Fixed via `existing.toObject()` in [invoice.service.ts](file:///C:/Users/me/.gemini/antigravity/scratch/invoiceguard/src/services/invoice.service.ts).
+4. **Delete Modal Width Collapse in Tailwind v4 (`max-w-md` Bug):** Defining `--spacing-md: 16px` in [globals.css](file:///C:/Users/me/.gemini/antigravity/scratch/invoiceguard/src/app/globals.css) caused `.max-w-md` to compile to `max-width: 16px`, squashing the confirmation modal into a narrow strip. Fixed by mounting via React `createPortal(..., document.body)` with explicit `w-full max-w-[440px]`.
+
+### Historical Human Verification, Review API & Persistence Snapshot (Phase 1)
+*(Historical checks conducted during Phase 1 before adding strict non-`REVIEWED` duplicate blocking, `GENUINE_SUPPLIER_ERROR` locking, and `DELETE /api/invoices/[id]`.)*
+- Verified `CONFIRM` clean record (`200 OK` -> `REVIEWED`), `CONFIRM` with `TOTAL_MISMATCH` (`422 VALIDATION_BLOCKED`), `HOLD` (`200 OK` -> `ON_HOLD`), stale `expectedVersion` (`409 STALE_INVOICE_DATA`), `CONFIRM` exact-file/rescanned `REVIEWED` duplicates (`409 DUPLICATE_INVOICE_CONFLICT`), and MongoDB Atlas persistence via `GET /api/invoices/[id]`.
+- Note on Historical Revalidation Behavior: During Phase 1 API verification, a test record (`6b17a9644c86c6098bb5f90c`) was revalidated by patching `totalAmount` while testing `correctedData` persistence. Under current rules, genuine supplier math errors must remain `ON_HOLD` (locked as `discrepancyClassification: "supplier_error"`), and `correctedData` editing is restricted strictly to AI extraction/transcription mistakes matching the supplier's printed document.
+
+---
+
+## 3. Generalized Extraction & Validation Upgrade Verification (Historical Snapshot — Anonymized)
+
+- **Root Cause Fixed (Phase 2 — Anonymized Real-World Samples):**
+  - On an anonymized Indian transport tax invoice sample, Gemini extracted separated GST breakdown rows (`CGST 2.5%`, `SGST 2.5%`, `IGST 5%`) into `lineItems` alongside the net fare (`667.00`), while also printing `subtotal: "667.00"`, `taxAmount: "33.36"`, and `totalAmount: "700.36"`. Summing all `lineItems` double-counted tax (`700.36` vs net `667.00`). Fixed by classifying tax breakdown rows separately from net charge rows in [validation.service.ts](file:///C:/Users/me/.gemini/antigravity/scratch/invoiceguard/src/services/validation.service.ts).
+  - On an anonymized tax-inclusive accommodation invoice sample containing an explicit service fee, matching fee reversal, and effective discount, the generalized engine reconciles gross tax-inclusive lines + signed reversals/discounts deterministically without assuming missing tax or counting embedded tax twice.
+  - Historical Phase 2 `32/32` Vitest run preceded the generalized upgrade (`38/38`), workspace proxy hardening (`39/39`), and final `DELETE` tests (`40/40`, Section 1 above).
+
+### Live Gemini Generalized Subset & MongoDB Compatibility (`GEMINI_MODEL=gemini-3.5-flash-lite`)
+- **Live Extraction 1 (`tests/fixtures/verify-01-clean-unique.pdf`):** Succeeded in `6330 ms` — extracted `Thames Valley Civil Supplies Ltd.`, `TVCS-2026-8801`, `GBP`, `documentType: "invoice"`, `taxStructure: "exclusive"`, `subtotal: "450.00"`, `taxAmount: "90.00"`, `totalAmount: "540.00"`; validated `passed` with formula `"Subtotal + Tax"`.
+- **Live Extraction 2 (`tests/fixtures/verify-04-blurry-rotated-scan.png`):** Initial request encountered transient Gemini `503 UNAVAILABLE` (`3286 ms`, prompting explicit `503 AI_SERVICE_UNAVAILABLE` handling); retry succeeded in `4473 ms` — extracted `Severn Valley Printing Services`, `SVP-00075`, `GBP`, `documentType: "invoice"`, `taxStructure: "exclusive"`, `totalAmount: "180.00"`; validated `passed`.
+- **MongoDB Atlas Compatibility:** Loaded 10 persisted records cleanly under the generalized schema with zero schema errors across both `GBP` and anonymized `INR` records.
+
+---
+
+## 4. Known Unsupported Structures & Remaining Limitations
+
+- Invoices mixing net and tax-inclusive items without separated per-line breakdowns (`taxStructure: "mixed"`) are marked `NOT_CHECKED` and blocked (`422 UNSUPPORTED_STRUCTURE_BLOCKED`) for manual review.
+- Retentions, progress/milestone withholdings, escrow holdbacks, and automatic cross-currency conversions remain unsupported and require manual hold/review.
+- Duplicate detection checks records stored in InvoiceGuard's MongoDB database only and cannot detect payments made externally in an ERP/accounting system.
+- Automated interactive browser UI testing (end-to-end click-through in a live browser) remains incomplete (Section 1).

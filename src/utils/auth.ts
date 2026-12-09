@@ -1,0 +1,99 @@
+import crypto from 'node:crypto';
+import type { NextRequest } from 'next/server';
+import { getAuthEnv } from '@/lib/env';
+import { AppError } from '@/utils/api-response';
+
+const LOCALHOST_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+function sha256Buffer(value: string): Buffer {
+  return crypto.createHash('sha256').update(value, 'utf8').digest();
+}
+
+export function verifyDemoTokenMatch(providedToken: string): boolean {
+  const { DEMO_ACCESS_TOKEN } = getAuthEnv();
+  const expectedDigest = sha256Buffer(DEMO_ACCESS_TOKEN);
+  const providedDigest = sha256Buffer(providedToken);
+  return crypto.timingSafeEqual(expectedDigest, providedDigest);
+}
+
+/**
+ * Allows browser workspace access without prompting ONLY when explicitly
+ * configured for local development (NODE_ENV=development, ALLOW_LOCAL_DEV_BYPASS=true,
+ * non-Vercel environment, and localhost request host). Public deployments fail closed.
+ */
+export function isLocalDevAuthBypassActive(
+  requestHost?: string | null
+): boolean {
+  if (process.env.NODE_ENV !== 'development') return false;
+  if (process.env.VERCEL === '1' || process.env.VERCEL_ENV) return false;
+  if (process.env.ALLOW_LOCAL_DEV_BYPASS !== 'true') return false;
+
+  if (requestHost) {
+    const trimmed = requestHost.trim().toLowerCase();
+    const hostname = trimmed.startsWith('[')
+      ? trimmed.slice(0, trimmed.indexOf(']') + 1)
+      : trimmed.split(':')[0] ?? '';
+    if (!LOCALHOST_HOSTNAMES.has(hostname)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+export function extractBasicAuthPasswordOrUser(
+  authHeader: string
+): string | null {
+  const basicMatch = /^Basic\s+(.+)$/i.exec(authHeader.trim());
+  if (!basicMatch?.[1]) return null;
+  try {
+    const decoded = Buffer.from(basicMatch[1].trim(), 'base64').toString('utf8');
+    const colonIdx = decoded.indexOf(':');
+    if (colonIdx === -1) {
+      return decoded.trim() || null;
+    }
+    const password = decoded.slice(colonIdx + 1).trim();
+    const username = decoded.slice(0, colonIdx).trim();
+    return password || username || null;
+  } catch {
+    return null;
+  }
+}
+
+export function extractDemoToken(request: NextRequest): string | null {
+  const authHeader = request.headers.get('authorization');
+  if (authHeader) {
+    const bearerMatch = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+    if (bearerMatch?.[1]) {
+      return bearerMatch[1].trim();
+    }
+
+    const basicToken = extractBasicAuthPasswordOrUser(authHeader);
+    if (basicToken) {
+      return basicToken;
+    }
+  }
+
+  const demoHeader = request.headers.get('x-demo-token');
+  if (demoHeader && demoHeader.trim().length > 0) {
+    return demoHeader.trim();
+  }
+
+  return null;
+}
+
+export function assertDemoAccess(request: NextRequest): void {
+  const providedToken = extractDemoToken(request);
+
+  if (!providedToken) {
+    throw new AppError(
+      'UNAUTHORIZED',
+      'Missing demo access token. Provide Authorization: Bearer <token>, HTTP Basic auth, or x-demo-token header.',
+      401
+    );
+  }
+
+  if (!verifyDemoTokenMatch(providedToken)) {
+    throw new AppError('FORBIDDEN', 'Invalid demo access token.', 403);
+  }
+}

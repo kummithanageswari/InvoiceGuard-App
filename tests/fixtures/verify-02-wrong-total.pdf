@@ -1,0 +1,30 @@
+%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [4 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+4 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R /Resources << /Font << /F1 3 0 R >> >> >> endobj
+5 0 obj << /Length 723 >> stream
+BT /F1 11 Tf 50 740 Td (SUPPLIER INVOICE) Tj ET
+BT /F1 11 Tf 50 720 Td (Supplier: Midlands Fleet Workshop Ltd.) Tj ET
+BT /F1 11 Tf 50 700 Td (Address: 88 Axle Road, Coventry, CV1 4PP) Tj ET
+BT /F1 11 Tf 50 680 Td (Invoice Number: MFW-00319) Tj ET
+BT /F1 11 Tf 50 660 Td (Invoice Date: 2026-11-22    Due Date: 2026-12-22) Tj ET
+BT /F1 11 Tf 50 640 Td (Currency: GBP) Tj ET
+BT /F1 11 Tf 50 620 Td (1. Brake Pad Replacement Set   Qty: 3   Unit Price: 60.00   Amount: 180.00) Tj ET
+BT /F1 11 Tf 50 600 Td (2. Diagnostic Calibration      Qty: 1   Unit Price: 70.00   Amount: 70.00) Tj ET
+BT /F1 11 Tf 50 580 Td (Subtotal: 250.00) Tj ET
+BT /F1 11 Tf 50 560 Td (VAT: 50.00) Tj ET
+BT /F1 11 Tf 50 540 Td (Grand Total: 340.00) Tj ET
+endstream endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000185 00000 n 
+0000000311 00000 n 
+trailer << /Size 6 /Root 1 0 R >>
+startxref
+1085
+%%EOF

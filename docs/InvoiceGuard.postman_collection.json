@@ -1,0 +1,143 @@
+{
+  "info": {
+    "name": "InvoiceGuard API Collection",
+    "description": "Postman collection for InvoiceGuard — AI Invoice Verification System backend.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000" },
+    { "key": "demoToken", "value": "replace-with-your-demo-access-token" },
+    { "key": "invoiceId", "value": "" },
+    { "key": "invoiceVersion", "value": "1" }
+  ],
+  "item": [
+    {
+      "name": "Health Check",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/health?checkGemini=true",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "health"],
+          "query": [{ "key": "checkGemini", "value": "true" }]
+        }
+      }
+    },
+    {
+      "name": "Extract Invoice (Upload PDF/JPEG/PNG)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{demoToken}}" }
+        ],
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "file",
+              "type": "file",
+              "src": "tests/fixtures/invoice-01-clean.pdf"
+            }
+          ]
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/invoices/extract",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "invoices", "extract"]
+        }
+      }
+    },
+    {
+      "name": "List Invoices (Search, Filter, Pagination)",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{demoToken}}" }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/invoices?q=&status=&page=1&limit=20",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "invoices"],
+          "query": [
+            { "key": "q", "value": "" },
+            { "key": "status", "value": "", "disabled": true },
+            { "key": "page", "value": "1" },
+            { "key": "limit", "value": "20" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Get Invoice Details",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{demoToken}}" }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/invoices/{{invoiceId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "invoices", "{{invoiceId}}"]
+        }
+      }
+    },
+    {
+      "name": "Review Invoice — Revalidate with Corrections",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{demoToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"action\": \"revalidate\",\n  \"correctedData\": {\n    \"totalAmount\": \"120.00\",\n    \"uncertainFields\": []\n  },\n  \"reviewNotes\": \"Corrected grand total after inspecting PDF.\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/invoices/{{invoiceId}}/review",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "invoices", "{{invoiceId}}", "review"]
+        }
+      }
+    },
+    {
+      "name": "Review Invoice — Confirm Reviewed",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{demoToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"action\": \"confirm\",\n  \"confirmVerification\": true,\n  \"expectedVersion\": {{invoiceVersion}},\n  \"reviewNotes\": \"Verified line items, tax, and duplicate check.\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/invoices/{{invoiceId}}/review",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "invoices", "{{invoiceId}}", "review"]
+        }
+      }
+    },
+    {
+      "name": "Review Invoice — Place On Hold",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{demoToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"action\": \"hold\",\n  \"reviewNotes\": \"Awaiting supplier clarification on missing tax.\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/invoices/{{invoiceId}}/review",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "invoices", "{{invoiceId}}", "review"]
+        }
+      }
+    }
+  ]
+}

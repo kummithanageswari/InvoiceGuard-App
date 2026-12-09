@@ -1,0 +1,30 @@
+%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj
+4 0 obj << /Length 775 >> stream
+BT /F1 11 Tf 50 740 Td (TAX INVOICE) Tj ET
+BT /F1 11 Tf 50 720 Td (Supplier: Cotswold Water Infrastructure Ltd.) Tj ET
+BT /F1 11 Tf 50 700 Td (Address: 17 Weir Lane, Cheltenham, GL50 3AB) Tj ET
+BT /F1 11 Tf 50 680 Td (Invoice Number: CWI-2026-9904) Tj ET
+BT /F1 11 Tf 50 660 Td (Invoice Date: 2026-12-05    Due Date: 2027-01-04) Tj ET
+BT /F1 11 Tf 50 640 Td (Purchase Order: PO-66190    Currency: GBP) Tj ET
+BT /F1 11 Tf 50 620 Td (1. Pipe Coupling Assembly 50mm   Qty: 8   Unit Price: 30.00   Amount: 240.00) Tj ET
+BT /F1 11 Tf 50 600 Td (2. Valve Inspection Service      Qty: 2   Unit Price: 80.00   Amount: 160.00) Tj ET
+BT /F1 11 Tf 50 580 Td (Subtotal: 400.00) Tj ET
+BT /F1 11 Tf 50 560 Td (VAT \\(20%\\): 80.00) Tj ET
+BT /F1 11 Tf 50 540 Td (Total Amount: 480.00) Tj ET
+endstream endobj
+5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000001067 00000 n 
+trailer << /Size 6 /Root 1 0 R >>
+startxref
+1137
+%%EOF

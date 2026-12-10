@@ -1,67 +1,90 @@
-# InvoiceGuard — Full-Stack AI Invoice Verification System
+# The Invoice That Almost Got Paid: Kummitha Venkata Nageswari
 
-Full-stack accounts payable verification application for **The Invoice That Almost Got Paid** (SmartDocs hiring challenge), built with Next.js App Router, React, TypeScript (strict mode), Tailwind CSS v4 (Google Stitch design), `@google/genai`, MongoDB Atlas / Mongoose, Zod, `Decimal.js`, and Vitest.
+**InvoiceGuard** is a full-stack AI accounts payable invoice verification system built for the **SmartDocs Associate Developer — Early Careers** hiring challenge, using Next.js App Router, React, TypeScript (strict mode), Tailwind CSS v4 (Google Stitch design), `@google/genai`, MongoDB Atlas / Mongoose, Zod, `Decimal.js`, and Vitest.
+
+- **GitHub Repository:** https://github.com/kummithanageswari/InvoiceGuard-App
+- **Live Application:** https://invoiceguard-app.vercel.app/
 
 ---
 
 ## The problem, in my words
 
-A city council processes supplier invoices arriving as digital PDFs, scanned documents, multi-page statements, and mobile photos. When clerks manually re-key totals, dates, and invoice numbers into payment systems, three expensive failures happen repeatedly:
+A city council accounts payable team receives supplier invoices across digital PDFs, rotated or blurry scans, multi-page statements, and mobile camera photos. When clerks rely solely on manual entry or unverified OCR, three expensive failures occur repeatedly:
 
-1. **AI or manual transcription mistakes** on blurry, rotated, or multi-page documents.
-2. **Silent payment of genuine supplier arithmetic errors** (miscalculated line items, wrong subtotals/grand totals, missing tax assumed to be zero, unexplained negative adjustments, or ambiguous mixed tax bases).
-3. **Duplicate payments** when the same invoice is re-uploaded under another filename or rescanned with a different file hash.
+1. **Silent AI or manual transcription mistakes** on degraded scans, skewed tables, or multi-page documents.
+2. **Payment of genuine supplier invoice errors** (bad line-item or grand-total arithmetic, missing tax silently treated as zero, unexplained negative adjustments, or ambiguous mixed tax structures).
+3. **Duplicate invoice payments** when the same document is uploaded again under another filename or rescanned with a different file hash.
 
-InvoiceGuard solves this as a full-stack pre-payment verification gate: Google Gemini transcribes visible document fields without guessing missing numbers or inventing confidence scores, a deterministic `Decimal.js` validation engine verifies financial math across currencies and tax structures, two-level duplicate detection checks stored records before confirmation, and human clerks inspect discrepancies side-by-side against the document to either fix **AI extraction mistakes** or hold **genuine supplier invoice errors**. It never auto-approves or initiates payments.
+InvoiceGuard solves this as a pre-payment verification gate rather than an auto-approval engine: Google Gemini extracts only visible structured fields without guessing missing numbers or inventing confidence scores, a deterministic `Decimal.js` validation engine reconciles financial arithmetic across currencies and tax bases, two-level SHA-256 and business-identifier duplicate detection checks stored records, and human clerks inspect discrepancies side-by-side against the document to correct **AI extraction mistakes** or hold **genuine supplier invoice errors**. It never auto-approves or initiates payments.
 
 ---
 
 ## Questions I asked (and the answers), and questions I'd still ask
 
-*(No separate responses were received from the city council beyond the written challenge specification.)* See [`docs/QUESTIONS_AND_ASSUMPTIONS.md`](docs/QUESTIONS_AND_ASSUMPTIONS.md) for the complete separation of specification-answered items vs. open questions.
+*(No separate responses or answers were received from the city council beyond the written challenge scenario.)* See [`docs/QUESTIONS_AND_ASSUMPTIONS.md`](docs/QUESTIONS_AND_ASSUMPTIONS.md) for the strict separation of written challenge requirements, unanswered questions, and our own implementation decisions.
 
-- **Answered by the written challenge specification:**
-  1. Never auto-approve (`REVIEWED` requires explicit human verification; the system never initiates payments).
-  2. Support PDF, JPEG, and PNG uploads up to 4 MB without storing raw uploaded document binaries permanently in the database.
-  3. Never assume missing tax is zero (`null` remains unassumed).
 - **Unanswered questions I'd still ask the council before production rollout:**
-  1. Which ERP/finance ledger holds historical paid invoices so duplicate checks can extend beyond InvoiceGuard's MongoDB collection?
-  2. How should tax registration numbers (`vendorTaxId`), zero-rated supplies, exempt items, and reverse-charge rules be validated against external registries?
-  3. Is 2-way or 3-way PO/GRN matching required before `REVIEWED` confirmation?
-  4. Should valid credit notes, retentions, and progress billings route to a dedicated accounts-payable adjustment queue?
-  5. What document retention policy (encrypted WORM storage), SSO/RBAC segregation, dual-control thresholds, and soft-delete audit tombstones apply under municipal audit rules?
+  1. **ERP & Historical Paid Invoices:** Which external ERP/ledger system holds historical paid invoices so duplicate checks can extend beyond InvoiceGuard's MongoDB collection?
+  2. **Document Retention & Binary Storage Policy:** Must raw uploaded PDF/image binaries be archived in encrypted WORM storage for statutory audit periods, rather than kept ephemeral during processing?
+  3. **Upload Format & Size Policy:** Are additional file types (e.g., TIFF scans, multi-page ZIP bundles) or files larger than `4 MB` expected in production?
+  4. **Missing Tax, Zero-Rated & Registry Rules:** Should missing tax fields ever follow default statutory rates per category, and should supplier tax IDs (`vendorTaxId`) be verified against external tax registries?
+  5. **PO Matching, Credit Notes & Governance:** Is 2-way or 3-way PO/GRN matching required before `REVIEWED` confirmation, how should credit notes/retentions be routed, and what SSO/RBAC, dual-control thresholds, and soft-delete audit rules apply?
 
 ---
 
 ## Assumptions I made
 
-1. **Missing tax never assumed zero:** When `taxAmount` is `null` without explicit tax-inclusive or zero-tax/tax-exempt wording, grand-total reconciliation is classified `NOT_CHECKED` and `MISSING_TAX_AMOUNT` (`ERROR`) blocks confirmation.
-2. **AI Extraction Mistake vs. Genuine Supplier Invoice Error:** Clerks explicitly classify discrepancies via `discrepancyClassification`. Only AI transcription mistakes are corrected to match the paper invoice and revalidated; genuine supplier errors (`supplier_error`) are locked `ON_HOLD` and blocked from confirmation (`422 GENUINE_SUPPLIER_ERROR`) until a corrected replacement invoice is supplied.
-3. **Strict Duplicate Confirmation Blocking:** Both Level 1 (`EXACT_DUPLICATE_FILE` SHA-256) and Level 2 (`RESCANNED_DUPLICATE` normalized vendor + invoice number; `POSSIBLE_BUSINESS_DUPLICATE` normalized vendor tax ID + invoice number, preserving leading zeros) block `action: "confirm"` (`409 DUPLICATE_INVOICE_CONFLICT`) regardless of `reviewNotes` or whether the matched record is `REVIEWED`, `BLOCKED`, `ON_HOLD`, or `POSSIBLE_DUPLICATE`. MongoDB partial unique indexes (`unique_reviewed_file_hash`, `unique_reviewed_vendor_invoice_number`) prevent concurrent `REVIEWED` duplicates atomically.
-4. **Protected Deletion & Immutability for Audit Integrity:** Eligible unconfirmed records (`status !== "REVIEWED"`) can be deleted from Invoice History (`/invoices`) or `DELETE /api/invoices/[id]`, while confirmed `REVIEWED` invoices remain protected against modification or deletion (`409 REVIEWED_INVOICE_PROTECTED`) on both frontend and backend.
-5. **Security Boundary (`PUBLIC_DEMO_MODE`, Local Dev, and Protected Mode):** Built as a workspace without extra login screens. `DEMO_ACCESS_TOKEN`, `GEMINI_API_KEY`, and `MONGODB_URI` stay strictly server-side.
-   - **`PUBLIC_DEMO_MODE=false` (default):** Direct unauthenticated UI/workspace access is permitted **only** when `NODE_ENV=development`, `ALLOW_LOCAL_DEV_BYPASS=true`, `VERCEL` is unset, and host is `localhost`; deployed/non-local requests enforce HTTP Basic, Bearer, or `x-demo-token` authorization (`401`) via `src/proxy.ts` and `workspace-proxy.ts`.
-   - **`PUBLIC_DEMO_MODE=true` (optional public synthetic demo):** Allows visitors to open `/`, `/invoices`, `/invoices/[id]`, and `/api/workspace/*` without a browser login prompt while maintaining strict session isolation and anti-caching headers (`Cache-Control: private, no-store...`, `Vary: Cookie, Authorization`): visitors only see invoices uploaded in their own signed `HttpOnly` session (`ig_demo_session`) plus explicitly allowlisted synthetic baseline samples (`isPublicBaselineSample: true` or `PUBLIC_DEMO_BASELINE_IDS` — unowned non-allowlisted records are hidden with `404`), requests for another session's private invoice return `404 INVOICE_NOT_FOUND`, cross-session duplicate matches preserve duplicate blocking while redacting `matchedInvoiceId`, filenames, and vendor details, direct `/api/invoices/*` calls still require `DEMO_ACCESS_TOKEN`, public uploads enforce strict rate limits (`PUBLIC_UPLOAD_RATE_LIMIT_MAX=10` per `PUBLIC_UPLOAD_RATE_LIMIT_WINDOW_MS=600000` ms), and baseline records remain protected (`403 RECORD_PROTECTED_IN_PUBLIC_DEMO`).
+All technical thresholds and validation rules below are **implementation decisions** designed for safety and practicality:
+
+1. **Upload Constraints & Non-Persistent Binary Handling (`4 MB`, `PDF`/`JPEG`/`PNG`):** Single uploads are capped at `4 MB` (aligned with Vercel's `4.5 MB` serverless payload limit) and validated client- and server-side by MIME type and binary magic bytes (`PDF`, `JPEG`, `PNG`). Raw binaries are hashed via SHA-256 in memory and kept in an ephemeral browser preview cache rather than stored permanently in MongoDB.
+2. **Missing Tax Never Assumed Zero (`Decimal.js` Rules):** Without explicit council tax-default rules, when `taxAmount` is `null` and the invoice is neither explicitly tax-inclusive nor zero-tax/exempt, grand-total calculation is marked `NOT_CHECKED` and `MISSING_TAX_AMOUNT` (`ERROR`) blocks confirmation.
+3. **Deterministic Validation & Multi-Currency Precision:** All arithmetic is checked outside Gemini using `Decimal.js` across `INR`, `GBP`, `USD`, `EUR`, `AED`, `CAD`, `AUD`, `JPY` (0 decimals), and `SGD` with currency-specific rounding tolerances (`0.01`, or `1` for `JPY`, configurable), zero auto-conversion, fail-closed `AMBIGUOUS_CURRENCY` for bare `$`/`¥`, and double-counting protection on separated tax lines.
+4. **AI Extraction Mistake vs. Genuine Supplier Invoice Error:** Clerks classify discrepancies via `discrepancyClassification`. Only AI transcription mistakes matching the original printed invoice may be corrected and revalidated (preserving `extractedData` separately from `correctedData`); genuine supplier errors (`supplier_error`) are locked `ON_HOLD` and blocked from confirmation (`422 GENUINE_SUPPLIER_ERROR`).
+5. **Strict Duplicate Confirmation Blocking:** Both Level 1 (`EXACT_DUPLICATE_FILE` SHA-256) and Level 2 (`RESCANNED_DUPLICATE` normalized supplier name + invoice number; `POSSIBLE_BUSINESS_DUPLICATE` normalized supplier tax ID + invoice number, preserving leading zeros) block `action: "confirm"` (`409 DUPLICATE_INVOICE_CONFLICT`) regardless of `reviewNotes`. MongoDB partial unique indexes (`unique_reviewed_file_hash`, `unique_reviewed_vendor_invoice_number`) prevent concurrent `REVIEWED` duplicates atomically.
+6. **Public Demo Isolation, Immutability & Known Baseline Deletion Limitation:** Secrets stay server-side (`0` `NEXT_PUBLIC_*` variables). When `PUBLIC_DEMO_MODE=false` (default), non-local access enforces HTTP Basic, Bearer, or `x-demo-token` auth (`401`). When `PUBLIC_DEMO_MODE=true`:
+   - Visitors use `/`, `/invoices`, `/invoices/[id]`, and `/api/workspace/*` without a sign-in prompt while `Cache-Control: private, no-store` and `Vary: Cookie, Authorization` headers prevent shared CDN caching.
+   - Read visibility is restricted to the caller's HMAC-signed `HttpOnly` session (`ig_demo_session`) plus explicitly allowlisted synthetic baseline samples (`isPublicBaselineSample: true` or `PUBLIC_DEMO_BASELINE_IDS` — `8` verified synthetic/non-confidential records). Private cross-session requests return `404 INVOICE_NOT_FOUND` (SSR `notFound()`), and cross-session duplicate matches redact IDs, vendor details, and filenames.
+   - `REVIEWED` records remain immutable (`409`) against both modification and deletion, and baseline `PATCH` edits remain blocked (`403`). **Known limitation:** Because the History Delete action allows any visitor to delete visible unconfirmed (`status !== "REVIEWED"`) records (`1cb2cfa`), anonymous visitors in `PUBLIC_DEMO_MODE=true` can delete unreviewed (`BLOCKED`) baseline sample records unless protected mode (`PUBLIC_DEMO_MODE=false`) is enabled.
 
 ---
 
 ## What I built and how to run it
 
 ### Full-Stack Architecture & Key Modules
-- **Frontend — 3 Stitch UI Pages (`src/app/`, `src/components/`):**
-  - **Upload Invoice (`/`):** Single-file drag-and-drop PDF/JPG/PNG intake (`4 MB` client & server magic-byte checks), live file preview, error preservation (`keepFile` on extraction failure), and ephemeral client-side preview blob caching.
-  - **Invoice History (`/invoices`):** Searchable, filterable, paginated table (`7` columns: Invoice number, Vendor name, Invoice date, Total amount, Review status, Uploaded date, Action) with horizontal scrolling, dynamic multi-currency display, `View Invoice`, and a red **Delete** button (disabled for `REVIEWED` rows) opening a `document.body` React Portal confirmation modal (`max-w-[440px]`).
-  - **Invoice Review (`/invoices/[id]`):** Split-screen document preview beside editable `effectiveData` (with immutable `extractedData` diff provenance), multi-currency formatting (`Intl.NumberFormat`), backend `reconciliationFormula`, printed vs. independently calculated totals, `Not Provided` / `Not Checked` clarity, duplicate match links, `PASSED`/`INFO`/`WARNING`/`ERROR`/`NOT_CHECKED` classifications, and **AI Extraction Mistake** vs. **Genuine Supplier Invoice Error** confirmation controls.
-- **Validation, Extraction & Duplicate Engine (`src/services/`, `src/utils/`):**
-  - `extraction.service.ts` — Prompt-injection-resistant Gemini multimodal extraction (`geminiExtractedInvoiceSchema` -> `responseJsonSchema`, `documentType`, `taxStructure`, line `amountBasis`/`itemType`, `taxBreakdown`, discounts/fees/shipping/adjustments/rounding, `sourceEvidence`, `AbortController` timeout, separate `429` / `503` / `504` errors, no automatic retry loops).
-  - `validation.service.ts` — Deterministic `Decimal.js` reconciliation across `INR`, `GBP`, `USD`, `EUR`, `AED`, `CAD`, `AUD`, `JPY` (0 decimals), and `SGD` without auto-conversion or currency symbol hardcoding; prevents double-counting taxes/discounts/fees; permits documented negative discounts/fee reversals while rejecting unexplained negatives, contradictory signs, credit notes, non-invoices, and ambiguous `$`/`¥` symbols.
-  - `duplicate.service.ts` & `invoice.service.ts` — SHA-256 + normalized supplier/tax-ID matching, optimistic concurrency (`version`/`updatedAt`), supplier-error and duplicate confirmation locks, and atomic guarded deletion (`deleteInvoiceById`).
-- **API & Workspace Proxy Routes (`src/app/api/`, `src/proxy.ts`):**
-  - Public diagnostics: `GET /api/health`
-  - Token-authenticated REST API: `POST /api/invoices/extract`, `GET /api/invoices`, `GET /api/invoices/[id]`, `DELETE /api/invoices/[id]`, `PATCH /api/invoices/[id]/review`
-  - Workspace BFF proxies: `/api/workspace/invoices*`
 
-### Setup & Run Commands
+- **Frontend — 3 Google Stitch Pages (`src/app/`, `src/components/`):**
+  - **Upload Invoice (`/`):** Initially shows only the upload dropzone, supported file formats (`PDF`, `JPG`, `JPEG`, `PNG`, max `4 MB`), instructions, and synthetic-only public demo notice. After a valid file passes browser size, MIME, and magic-byte validation, conditionally renders **Document Preview** and **Extract Invoice Data** (restoring the initial layout on **Remove file** and preserving file selection on AI failures via `keepFile`).
+  - **Invoice History (`/invoices`):** Displays the synthetic-only public demo notice, search bar, status filter, pagination, horizontally scrollable `7`-column table with `Intl.NumberFormat` multi-currency totals, **View Invoice**, and a red **Delete** icon (disabled for `REVIEWED` rows) backed by a `document.body` React Portal confirmation modal (`w-full max-w-[440px]`).
+  - **Invoice Review (`/invoices/[id]`):** Split-screen document preview beside editable `effectiveData` (preserving original `extractedData` separately), `Intl.NumberFormat` display, backend `reconciliationFormula`, printed vs. calculated totals, `Not Provided` / `Not Checked` clarity, duplicate alerts (linking to visible baseline/own references or displaying a generic privacy warning for redacted cross-session matches), validation badges (`PASSED`, `INFO`, `WARNING`, `ERROR`, `NOT_CHECKED`), and **AI Extraction Mistake** vs. **Genuine Supplier Invoice Error** confirmation controls (**Revalidate**, **Put on Hold**, **Confirm Reviewed Invoice**).
+- **Backend Extraction, Validation & Duplicate Engine (`src/services/`, `src/utils/`):**
+  - `extraction.service.ts` — Prompt-injection-resistant Gemini multimodal extraction (`geminiExtractedInvoiceSchema` -> `responseJsonSchema`, `documentType`, `taxStructure`, line `amountBasis`/`itemType`, `taxBreakdown`, discounts/fees/shipping/adjustments/rounding, `sourceEvidence`, `AbortController` timeout, separate `429`/`502`/`503`/`504` errors, single-shot requests).
+  - `validation.service.ts` — Deterministic `Decimal.js` reconciliation engine across `9` currencies, independent of Gemini.
+  - `duplicate.service.ts` & `invoice.service.ts` — Global Level 1/Level 2 duplicate detection with cross-session redaction, `isInvoiceVisibleToCaller` filtering, optimistic concurrency (`version`/`updatedAt`), supplier-error and duplicate confirmation locks, and atomic `deleteInvoiceById`.
+- **API & Security Layers (`src/app/api/`, `src/proxy.ts`):**
+  - Diagnostics: `GET /api/health`
+  - Token-authenticated REST API (`/api/invoices/*`): `POST /api/invoices/extract`, `GET /api/invoices`, `GET /api/invoices/[id]`, `DELETE /api/invoices/[id]`, `PATCH /api/invoices/[id]/review`
+  - Workspace BFF proxies (`/api/workspace/invoices*`) with same-origin CSRF checks, `ig_demo_session` cookies, and `src/proxy.ts`.
+
+### Environment Variables & Local Setup
+
+Copy `.env.example` to `.env` and set required secrets locally (never commit `.env`):
+
+| Variable | Required | Default / Example | Purpose |
+|---|---|---|---|
+| `MONGODB_URI` | Yes | `mongodb+srv://...` | MongoDB Atlas connection string |
+| `MONGODB_DB_NAME` | No | `invoiceguard` | Optional target database name override |
+| `GEMINI_API_KEY` | Yes | Server secret | Google Gemini API key (server-side only) |
+| `GEMINI_MODEL` | Yes | `gemini-3.5-flash-lite` | Active Gemini model used in deployment |
+| `GEMINI_TIMEOUT_MS` | No | `55000` (`<= 120000`) | Extraction timeout in ms (`55000` fits Vercel `maxDuration = 60`) |
+| `DEMO_ACCESS_TOKEN` | Yes | Min 8 chars secret | Protects `/api/invoices/*`, Basic/Bearer auth, and signs `ig_demo_session` |
+| `ALLOW_LOCAL_DEV_BYPASS` | No | `false` | Set `true` only for local dev convenience on `localhost` |
+| `PUBLIC_DEMO_MODE` | No | `false` | `false` enforces Basic/Bearer auth; `true` enables public synthetic demo |
+| `PUBLIC_DEMO_BASELINE_IDS` | No | `""` | Optional comma-separated 24-hex baseline invoice IDs |
+| `FINANCIAL_TOLERANCE_GBP` | No | `0.01` | Rounding tolerance (`FINANCIAL_TOLERANCE_AMOUNT` also checked) |
+| `RATE_LIMIT_MAX_REQUESTS` | No | `60` | Standard per-IP request limit per window |
+| `RATE_LIMIT_WINDOW_MS` | No | `60000` | Standard rate-limit window (ms) |
+| `PUBLIC_UPLOAD_RATE_LIMIT_MAX` | No | `10` | Public demo max uploads per IP per window |
+| `PUBLIC_UPLOAD_RATE_LIMIT_WINDOW_MS` | No | `600000` | Public demo upload window (10 min in ms) |
 
 ```bash
 # 1. Install dependencies
@@ -69,63 +92,66 @@ npm install
 
 # 2. Configure environment variables
 cp .env.example .env
-# Set MONGODB_URI, GEMINI_API_KEY, GEMINI_MODEL, DEMO_ACCESS_TOKEN
-# Keep PUBLIC_DEMO_MODE=false for protected Basic Auth mode, or set PUBLIC_DEMO_MODE=true
-# for open synthetic demo access (with session-scoped record protection and public upload rate limits).
-# (Optional local-only convenience: ALLOW_LOCAL_DEV_BYPASS=true; keep false in deployments)
 
-# 3. Start local development server
+# 3. Start local development server (http://localhost:3000)
 npm run dev
 
-# 4. Run typecheck, tests, lint, and production build
+# 4. Run verification checks
+npm run lint
 npm run typecheck
 npm run test
-npm run lint
 npm run build
 ```
 
-See [`docs/API_DOCUMENTATION.md`](docs/API_DOCUMENTATION.md) for full request/response contracts and [`docs/InvoiceGuard.postman_collection.json`](docs/InvoiceGuard.postman_collection.json) for API testing.
+See [`docs/API_DOCUMENTATION.md`](docs/API_DOCUMENTATION.md) and [`docs/InvoiceGuard.postman_collection.json`](docs/InvoiceGuard.postman_collection.json) for request/response contracts.
 
 ---
 
 ## How I checked it works
 
-- **TypeScript (`npm run typecheck`):** Passed with `0` errors.
-- **Automated Tests (`npm run test`):** Passed **4 files, 43/43 tests** (`vitest run`): `tests/validation.test.ts` (`14`), `tests/duplicates.test.ts` (`8`, including cross-session/unowned duplicate detail redaction), `tests/extraction.test.ts` (`9`), and `tests/review.test.ts` (`12`, covering `DELETE /api/invoices/[id]`, `409 REVIEWED_INVOICE_PROTECTED`, duplicate/`GENUINE_SUPPLIER_ERROR` confirm blocking, `src/proxy.ts` + workspace proxy auth checks, `Cache-Control: private, no-store` / `Vary: Cookie` headers, and `PUBLIC_DEMO_MODE=true` session-scoped `404` read/write isolation, baseline allowlist `403` protection, and upload rate limiting).
-- **ESLint (`npm run lint`):** Passed with `0` errors and `0` warnings.
-- **Production Build (`npm run build`):** `next build --webpack` compiled cleanly (`exit 0`).
-- **Live Backend & Persistence Probes:** Confirmed MongoDB Atlas persistence, live `gemini-3.5-flash-lite` extraction subset, `GET /invoices` `200 OK`, and `DELETE` protection returning `409 REVIEWED_INVOICE_PROTECTED` against a `REVIEWED` record.
-- **Gap Disclosure:** Automated interactive end-to-end browser UI testing (clicking through upload, review edits, and the Delete modal inside a browser) was not completed after an earlier browser subagent stalled; all details and historical baseline snapshots are recorded in [`docs/VERIFICATION_LOG.md`](docs/VERIFICATION_LOG.md).
+- **Mocked Automated Verification (`npm run lint`, `typecheck`, `test`, `build`):**
+  - `npm run lint` (`eslint .`): Passed (`0` errors, `0` warnings).
+  - `npm run typecheck` (`tsc --noEmit`): Passed (`exit 0`).
+  - `npm run test` (`vitest run`): Passed **4 files, 43/43 tests** using mocked Gemini responses and mocked Mongoose models (`tests/validation.test.ts`: `14`; `tests/duplicates.test.ts`: `8`; `tests/extraction.test.ts`: `9`; `tests/review.test.ts`: `12` covering `PUBLIC_DEMO_MODE` `404` session isolation, baseline `403` `PATCH` protection, visible unconfirmed `DELETE` `200` + `REVIEWED` `409` protection, duplicate/supplier-error locks, `429` upload rate limits, `Cache-Control: private, no-store` headers, and protected `PUBLIC_DEMO_MODE=false` mode).
+  - `npm run build` (`next build --webpack`): Passed (`exit 0`).
+- **Live Gemini, MongoDB & Production Verification:**
+  - Verified live synthetic extraction across **7 Phase 1 fixtures** (clean unique, wrong total, missing invoice number, rotated blurry `-3.5°` scan, `+2.2°` rescanned duplicate, 2-page PDF, and exact-file duplicate) plus Phase 2 generalized `INR` GST and tax-inclusive checks — see [`docs/VERIFICATION_LOG.md`](docs/VERIFICATION_LOG.md) for expected vs. actual values, extraction mistakes, and fixes.
+  - Audited all `8` existing records in `invoiceguard.invoices` directly in MongoDB Atlas (`7` synthetic invoices + `1` non-confidential `non_invoice` math-worksheet image), checked `GET https://invoiceguard-app.vercel.app/api/health?checkGemini=true` (`200 OK`, `gemini-3.5-flash-lite`), and ran a pre-patch live security audit on `2026-12-09`.
+- **Pending Production Re-Verification & Known Gaps:**
+  - Automated headless Chromium click-through E2E testing was not completed (an earlier browser subagent stalled).
+  - Post-patch commits (`03f7be9` conditional Upload UI, `00aa750` duplicate privacy UX, and `1cb2cfa` visible unconfirmed deletion + cross-session `404` isolation) are verified locally and queued for live E2E re-verification on `https://invoiceguard-app.vercel.app/`.
+  - MongoDB Atlas user `invoiceguard_user` currently holds `atlasAdmin@admin` rather than least-privilege `readWrite@invoiceguard`, and unreviewed baseline samples can be deleted in `PUBLIC_DEMO_MODE=true`.
 
 ---
 
 ## How I used AI tools
 
-- **ChatGPT:** Requirement analysis, architecture planning, prompt design, and synthetic invoice preparation.
+- **ChatGPT:** Requirement analysis, architecture planning, extraction prompt design, and synthetic invoice preparation.
 - **Google Stitch:** Frontend UI/UX screen design, visual tokens, and layout hierarchy.
-- **Google Antigravity:** Full-stack TypeScript coding, MongoDB/Gemini API integration, debugging (e.g., Tailwind v4 `--spacing-md` modal width collapse, Mongoose subdocument POJO fix), test authoring, and verification.
-- **Google Gemini (`@google/genai`):** Runtime multimodal invoice data extraction only (never used to perform final payment calculations or approval decisions).
+- **Google Antigravity:** Full-stack TypeScript coding, MongoDB/Gemini API integration, debugging (Tailwind v4 `--spacing-md` modal width collapse, Mongoose subdocument `toObject()` fix, cross-session read isolation), test authoring, and documentation verification.
+- **Google Gemini (`@google/genai`):** Runtime multimodal invoice extraction only (deterministic `Decimal.js` arithmetic and human verification control all validation and confirmation decisions).
 
 ---
 
 ## What I'd do next with more time
 
-1. **Automated Browser E2E Suite (Playwright):** Cover interactive upload -> review -> correction -> hold -> history search -> delete modal click flows end-to-end across desktop and mobile viewports.
-2. **ERP Ledger Sync & 3-Way PO Matching:** Cross-check supplier master records, PO/receipt balances, and historical externally paid invoices.
-3. **Enterprise Auth & WORM Archival:** Replace `DEMO_ACCESS_TOKEN` with SSO/RBAC (`Entra ID`), Redis-backed distributed rate limiting, soft-delete audit tombstones, and encrypted document archival.
-4. **Complex Adjustment Workflows:** Support dedicated credit-note offsetting, retention/escrow schedules, and mixed net/gross invoice workflows.
+1. **Automated Browser E2E Suite (Playwright):** Cover conditional upload preview, review edits, holds, history filtering, and Delete modal flows across viewports.
+2. **Least-Privilege DB, Baseline Reset Guard & Distributed Rate Limiting:** Downgrade MongoDB Atlas user to `readWrite@invoiceguard`, protect baseline samples from public deletion via reset/seed controls, and replace in-memory rate limits with Redis/Upstash.
+3. **ERP Ledger Sync & 3-Way PO Matching:** Integrate external paid-invoice ledgers and automated PO/GRN matching.
+4. **Enterprise Auth & WORM Archival:** Replace shared `DEMO_ACCESS_TOKEN` with SSO/RBAC (`Entra ID`), dual-control approval rules, soft-delete tombstones, and encrypted document storage.
 
 ---
 
 ## Demo
 
-- **Deployed Application URL:** https://invoiceguard-app.vercel.app/
-- **3–5 Minute Walkthrough Video:** `[PLACEHOLDER: Add 3–5 minute Loom/YouTube/Drive demo video link here]`
+- **Live Deployed Application:** https://invoiceguard-app.vercel.app/
+- **GitHub Repository:** https://github.com/kummithanageswari/InvoiceGuard-App
+- **3–5 Minute Walkthrough Video:** `[PLACEHOLDER: Add 3–5 minute Loom/YouTube/Drive demo video link here once recorded]`
 
-### Actual Website Workflow
+### Website Workflow Walkthrough
 
-1. **Upload Invoice (`/`):** Drag and drop (or select) a clean synthetic invoice PDF/PNG (e.g., `tests/fixtures/verify-01-clean-unique.pdf`). Review the client-side file preview, then click **Extract & Verify Invoice**. Wait for Gemini extraction and deterministic server validation, then open the redirected `/invoices/[id]` page.
-2. **Review Clean Invoice (`/invoices/[id]`):** Compare the document preview on the left with `effectiveData` on the right, inspect the backend `reconciliationFormula`, printed vs. independently calculated totals, validation checks (`PASSED`), confirm the verification checkbox, and click **Confirm Reviewed Invoice** to mark it `REVIEWED`.
-3. **Inspect Errors, Ambiguities & Holds (`/invoices/[id]`):** Upload an invoice with a supplier math mismatch (e.g., `tests/fixtures/verify-02-wrong-total.pdf`) or missing mandatory invoice number (`tests/fixtures/verify-03-missing-invoice-number.pdf`). Observe `TOTAL_MISMATCH` / `MISSING_REQUIRED_FIELD` (`BLOCKED`) with confirmation disabled. Classify genuine document defects under **Genuine Supplier Invoice Error**, enter review notes explaining why the supplier bill is invalid, and click **Put on Hold** (`ON_HOLD`) so the invoice stays blocked until the supplier issues a corrected invoice (only genuine **AI Extraction Mistakes** should be corrected to match the printed PDF and revalidated).
-4. **Verify Duplicate Blocking (`/invoices/[id]`):** Re-upload the same file under a new filename (`EXACT_DUPLICATE_FILE`) or a rescanned image of a stored invoice (`RESCANNED_DUPLICATE` / `POSSIBLE_BUSINESS_DUPLICATE`). Observe the Duplicate Detection alert card linking to the existing record and confirm that **Confirm Reviewed Invoice** remains blocked (`409 DUPLICATE_INVOICE_CONFLICT`).
-5. **Search, Filter & Delete Eligible Drafts (`/invoices`):** Open Invoice History, filter by review status or search by vendor/invoice number, inspect multi-currency totals, click **View Invoice** to inspect any record, or click the red trash icon on an unconfirmed (`non-REVIEWED`) invoice to confirm deletion in the centered confirmation modal (`REVIEWED` rows keep Delete disabled to preserve audit and duplicate history).
+1. **Upload Invoice (`/`):** Initially shows only the dropzone, supported file rules (`PDF`, `JPG`, `JPEG`, `PNG`, max `4 MB`), and synthetic-only public demo notice. Selecting a valid synthetic invoice renders **Document Preview** and **Extract Invoice Data** (**Remove file** restores the initial view).
+2. **Review Clean Invoice (`/invoices/[id]`):** Compare the preview with `effectiveData`, inspect `reconciliationFormula`, printed vs. calculated totals, and validation badges (`PASSED`), check confirmation, and click **Confirm Reviewed Invoice** (`REVIEWED`).
+3. **Hold Genuine Errors vs. Fix Extraction Mistakes (`/invoices/[id]`):** Upload an invoice with wrong math or missing required identifiers. Use **AI Extraction Mistake** only to fix AI OCR misreads matching the paper document and click **Revalidate**; use **Genuine Supplier Invoice Error** with review notes and click **Put on Hold** (`ON_HOLD`) to keep invalid supplier bills blocked.
+4. **Duplicate Detection (`/invoices/[id]`):** Upload a file matching a stored SHA-256 hash (`EXACT_DUPLICATE_FILE`) or normalized business identifier (`RESCANNED_DUPLICATE` / `POSSIBLE_BUSINESS_DUPLICATE`). Baseline/own duplicates link to the original record while blocking confirmation (`409 DUPLICATE_INVOICE_CONFLICT`); cross-session private duplicates show a generic privacy-restricted warning.
+5. **Invoice History (`/invoices`):** Search, filter by status, paginate across allowlisted baseline samples and current-session uploads, open **View Invoice**, or delete eligible unconfirmed (`non-REVIEWED`) rows (`REVIEWED` rows keep Delete disabled).

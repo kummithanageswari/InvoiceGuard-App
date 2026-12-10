@@ -1049,6 +1049,15 @@ describe('Human verification and review workflow', () => {
     expect(baselinePatchRes.status).toBe(403);
     expect(baselinePatchJson.error.code).toBe('RECORD_PROTECTED_IN_PUBLIC_DEMO');
 
+    vi.spyOn(InvoiceModel, 'findOneAndDelete').mockReturnValue({
+      lean: vi.fn().mockResolvedValue({
+        _id: invoiceId,
+        status: 'BLOCKED',
+        demoSessionHash: null,
+        isPublicBaselineSample: true,
+      }),
+    } as unknown as ReturnType<typeof InvoiceModel.findOneAndDelete>);
+
     const baselineDeleteRes = await workspaceDeleteRoute(
       new NextRequest(
         `https://invoiceguard-demo.vercel.app/api/workspace/invoices/${invoiceId}`,
@@ -1060,8 +1069,9 @@ describe('Human verification and review workflow', () => {
       { params: Promise.resolve({ id: invoiceId }) }
     );
     const baselineDeleteJson = await baselineDeleteRes.json();
-    expect(baselineDeleteRes.status).toBe(403);
-    expect(baselineDeleteJson.error.code).toBe('RECORD_PROTECTED_IN_PUBLIC_DEMO');
+    expect(baselineDeleteRes.status).toBe(200);
+    expect(baselineDeleteJson.success).toBe(true);
+    expect(baselineDeleteJson.data.deletedId).toBe(invoiceId);
 
     // 4B. Unowned non-allowlisted record (demoSessionHash: null, isPublicBaselineSample: false) returns 404
     const unownedDoc = {

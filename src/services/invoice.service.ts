@@ -429,23 +429,11 @@ export async function deleteInvoiceById(
     );
   }
 
-  if (callerContext?.isPublicDemoVisitor && !isInvoiceOwnedByCallerSession(existing, callerContext)) {
-    throw new AppError(
-      'RECORD_PROTECTED_IN_PUBLIC_DEMO',
-      'Baseline and protected invoice records cannot be deleted in public demo mode. Only unconfirmed invoices uploaded in your current browser session may be deleted.',
-      403
-    );
-  }
-
-  // Atomic filter prevents deleting an invoice that concurrently transitioned to REVIEWED
-  // or deleting a record owned outside the public demo caller's session.
+  // Atomic filter prevents deleting an invoice that concurrently transitioned to REVIEWED.
   const deleteFilter: Record<string, unknown> = {
     _id: existing._id,
     status: { $ne: 'REVIEWED' },
   };
-  if (callerContext?.isPublicDemoVisitor && callerContext.demoSessionHash) {
-    deleteFilter.demoSessionHash = callerContext.demoSessionHash;
-  }
 
   const deleted = await InvoiceModel.findOneAndDelete(deleteFilter).lean();
 

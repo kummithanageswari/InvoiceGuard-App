@@ -44,7 +44,9 @@ All technical thresholds and validation rules below are **implementation decisio
 6. **Public Demo Isolation, Immutability & Known Baseline Deletion Limitation:** Secrets stay server-side (`0` `NEXT_PUBLIC_*` variables). When `PUBLIC_DEMO_MODE=false` (default), non-local access enforces HTTP Basic, Bearer, or `x-demo-token` auth (`401`). When `PUBLIC_DEMO_MODE=true`:
    - Visitors use `/`, `/invoices`, `/invoices/[id]`, and `/api/workspace/*` without a sign-in prompt while `Cache-Control: private, no-store` and `Vary: Cookie, Authorization` headers prevent shared CDN caching.
    - Read visibility is restricted to the caller's HMAC-signed `HttpOnly` session (`ig_demo_session`) plus explicitly allowlisted synthetic baseline samples (`isPublicBaselineSample: true` or `PUBLIC_DEMO_BASELINE_IDS` — `8` verified synthetic/non-confidential records). Private cross-session requests return `404 INVOICE_NOT_FOUND` (SSR `notFound()`), and cross-session duplicate matches redact IDs, vendor details, and filenames.
-   - `REVIEWED` records remain immutable (`409`) against both modification and deletion, and baseline `PATCH` edits remain blocked (`403`). **Known limitation:** Because the History Delete action allows any visitor to delete visible unconfirmed (`status !== "REVIEWED"`) records (`1cb2cfa`), anonymous visitors in `PUBLIC_DEMO_MODE=true` can delete unreviewed (`BLOCKED`) baseline sample records unless protected mode (`PUBLIC_DEMO_MODE=false`) is enabled.
+   - `REVIEWED` records remain immutable (`409`) against both modification and deletion, and baseline `PATCH` edits remain blocked (`403`). **Known limitations:**
+     1. **Unreviewed baseline deletion:** Because the History Delete action allows any visitor to delete visible unconfirmed (`status !== "REVIEWED"`) records (`1cb2cfa`), anonymous visitors in `PUBLIC_DEMO_MODE=true` can delete unreviewed (`BLOCKED`) baseline sample records unless protected mode (`PUBLIC_DEMO_MODE=false`) is enabled.
+     2. **Cross-session duplicate existence signal:** Redacted duplicate matches hide `matchedInvoiceId`, filenames, and vendor details, while `hasDuplicates: true` / `EXACT_DUPLICATE_FILE` still signals that a matching file hash or business identifier exists elsewhere in the database; switch `PUBLIC_DEMO_MODE=false` whenever strict multi-tenant secrecy is required.
 
 ---
 
@@ -65,7 +67,10 @@ All technical thresholds and validation rules below are **implementation decisio
   - Token-authenticated REST API (`/api/invoices/*`): `POST /api/invoices/extract`, `GET /api/invoices`, `GET /api/invoices/[id]`, `DELETE /api/invoices/[id]`, `PATCH /api/invoices/[id]/review`
   - Workspace BFF proxies (`/api/workspace/invoices*`) with same-origin CSRF checks, `ig_demo_session` cookies, and `src/proxy.ts`.
 
-### Environment Variables & Local Setup
+### Prerequisites & Local Setup
+
+- **Node.js:** `v24.19.0` verified (Next.js `16.5.1` requires Node.js `>= 20.9`)
+- **npm:** `11.17.0` verified
 
 Copy `.env.example` to `.env` and set required secrets locally (never commit `.env`):
 
@@ -87,16 +92,20 @@ Copy `.env.example` to `.env` and set required secrets locally (never commit `.e
 | `PUBLIC_UPLOAD_RATE_LIMIT_WINDOW_MS` | No | `600000` | Public demo upload window (10 min in ms) |
 
 ```bash
-# 1. Install dependencies
+# 1. Clone repository and enter project directory
+git clone https://github.com/kummithanageswari/InvoiceGuard-App.git
+cd InvoiceGuard-App
+
+# 2. Install dependencies
 npm install
 
-# 2. Configure environment variables
+# 3. Configure environment variables (update MONGODB_URI, GEMINI_API_KEY, DEMO_ACCESS_TOKEN)
 cp .env.example .env
 
-# 3. Start local development server (http://localhost:3000)
+# 4. Start local development server (http://localhost:3000)
 npm run dev
 
-# 4. Run verification checks
+# 5. Run verification checks
 npm run lint
 npm run typecheck
 npm run test
@@ -114,13 +123,15 @@ See [`docs/API_DOCUMENTATION.md`](docs/API_DOCUMENTATION.md) and [`docs/InvoiceG
   - `npm run typecheck` (`tsc --noEmit`): Passed (`exit 0`).
   - `npm run test` (`vitest run`): Passed **4 files, 43/43 tests** using mocked Gemini responses and mocked Mongoose models (`tests/validation.test.ts`: `14`; `tests/duplicates.test.ts`: `8`; `tests/extraction.test.ts`: `9`; `tests/review.test.ts`: `12` covering `PUBLIC_DEMO_MODE` `404` session isolation, baseline `403` `PATCH` protection, visible unconfirmed `DELETE` `200` + `REVIEWED` `409` protection, duplicate/supplier-error locks, `429` upload rate limits, `Cache-Control: private, no-store` headers, and protected `PUBLIC_DEMO_MODE=false` mode).
   - `npm run build` (`next build --webpack`): Passed (`exit 0`).
-- **Live Gemini, MongoDB & Production Verification:**
-  - Verified live synthetic extraction across **7 Phase 1 fixtures** (clean unique, wrong total, missing invoice number, rotated blurry `-3.5°` scan, `+2.2°` rescanned duplicate, 2-page PDF, and exact-file duplicate) plus Phase 2 generalized `INR` GST and tax-inclusive checks — see [`docs/VERIFICATION_LOG.md`](docs/VERIFICATION_LOG.md) for expected vs. actual values, extraction mistakes, and fixes.
-  - Audited all `8` existing records in `invoiceguard.invoices` directly in MongoDB Atlas (`7` synthetic invoices + `1` non-confidential `non_invoice` math-worksheet image), checked `GET https://invoiceguard-app.vercel.app/api/health?checkGemini=true` (`200 OK`, `gemini-3.5-flash-lite`), and ran a pre-patch live security audit on `2026-12-09`.
-- **Pending Production Re-Verification & Known Gaps:**
-  - Automated headless Chromium click-through E2E testing was not completed (an earlier browser subagent stalled).
-  - Post-patch commits (`03f7be9` conditional Upload UI, `00aa750` duplicate privacy UX, and `1cb2cfa` visible unconfirmed deletion + cross-session `404` isolation) are verified locally and queued for live E2E re-verification on `https://invoiceguard-app.vercel.app/`.
-  - MongoDB Atlas user `invoiceguard_user` currently holds `atlasAdmin@admin` rather than least-privilege `readWrite@invoiceguard`, and unreviewed baseline samples can be deleted in `PUBLIC_DEMO_MODE=true`.
+- **Live Production, Gemini & MongoDB Verification (`2026-12-10`):**
+  - Ran live synthetic production verification on `https://invoiceguard-app.vercel.app/` after deployment of `1cb2cfa` (`PUBLIC_DEMO_MODE=true`): verified `GET /api/health?checkGemini=true` (`200 OK`, `gemini-3.5-flash-lite`), baseline history/search/filter (`7` visible baseline samples, `Cache-Control: private, no-store...`, `Vary: Cookie, Authorization`, `403` baseline `PATCH` guard, `409` `REVIEWED` delete guard), live clean invoice extraction (`120.00 GBP`, `READY_FOR_REVIEW` -> confirmed `REVIEWED` -> `409` delete guard), incorrect total detection (`TOTAL_MISMATCH` `BLOCKED`), missing invoice number (`MISSING_REQUIRED_FIELD` `BLOCKED`), independent two-session cross-session privacy (Session B received `404` on `/api/workspace/invoices/[id]`, `PATCH`, and `DELETE`, zero Session A records listed, exact-file duplicate redacted `matchedInvoiceId: "redacted"` / `matchedVendorName: null` / `matchedFilename: "Protected record (redacted)"`), and own-session rescanned `BUSINESS_IDENTIFIER` duplicate (`RESCANNED_DUPLICATE`).
+  - Historical Phase 1 (`7` fixtures) and Phase 2 (`INR` GST & tax-inclusive) Gemini runs plus full details are recorded in [`docs/VERIFICATION_LOG.md`](docs/VERIFICATION_LOG.md).
+  - Repository & DB security scan (`2026-12-10`): confirmed `0` real credentials or `.env` files in tracked files or Git commit history, `.gitignore` ignores `.env*`, and `render.yaml` remains untracked.
+- **Unverified Functionality & Remaining Submission Blockers:**
+  - **Interactive Browser UI / Mobile & Desktop Responsiveness (`NOT TESTED` live):** Interactive client-side PDF preview rendering, Delete modal click-through, and CSS viewport responsiveness were not verified in a live browser (`webview_browser` awaited interactive origin permission and was canceled; server-rendered HTML checks confirmed initial Upload preview hiding, synthetic notices, and `disabled` `REVIEWED` buttons). Also note that SSR `GET /invoices/[id]` for another session's private invoice streams the `loading.tsx` shell with HTTP `200` status wrapping the 404 Not Found UI (zero private fields leaked), while `/api/workspace/invoices/[id]` returns HTTP `404`.
+  - **GitHub Repository Accessibility (`404` publicly):** `https://github.com/kummithanageswari/InvoiceGuard-App` returns HTTP `404` to unauthenticated visitors, indicating the repository is currently private and must be made public or shared with SmartDocs reviewers.
+  - **MongoDB Least-Privilege Role:** `invoiceguard_user@admin` currently holds `atlasAdmin@admin` rather than `readWrite@invoiceguard` (manual Atlas steps documented in [`docs/VERIFICATION_LOG.md`](docs/VERIFICATION_LOG.md)).
+  - **Demo Video Link Placeholder:** Walkthrough video recording URL is still pending.
 
 ---
 

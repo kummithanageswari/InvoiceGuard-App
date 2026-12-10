@@ -131,7 +131,6 @@ See [`docs/API_DOCUMENTATION.md`](docs/API_DOCUMENTATION.md) and [`docs/InvoiceG
 - **Unverified Functionality & Remaining Submission Blockers:**
   - **Interactive Browser UI / Mobile & Desktop Responsiveness (`NOT TESTED` live):** Interactive client-side PDF preview rendering, Delete modal click-through, and CSS viewport responsiveness were not verified in a live browser (`webview_browser` awaited interactive origin permission and was canceled; server-rendered HTML checks confirmed initial Upload preview hiding, synthetic notices, and `disabled` `REVIEWED` buttons). Also note that SSR `GET /invoices/[id]` for another session's private invoice streams the `loading.tsx` shell with HTTP `200` status wrapping the 404 Not Found UI (zero private fields leaked), while `/api/workspace/invoices/[id]` returns HTTP `404`.
   - **GitHub Repository Accessibility (`200` Public):** Verified `https://github.com/kummithanageswari/InvoiceGuard-App` returns HTTP `200` to unauthenticated visitors.
-  - **Demo Video Link Placeholder:** Walkthrough video recording URL is still pending.
 
 ---
 
@@ -157,7 +156,7 @@ See [`docs/API_DOCUMENTATION.md`](docs/API_DOCUMENTATION.md) and [`docs/InvoiceG
 
 - **Live Deployed Application:** https://invoiceguard-app.vercel.app/
 - **GitHub Repository:** https://github.com/kummithanageswari/InvoiceGuard-App
-- **3–5 Minute Walkthrough Video:** `[PLACEHOLDER: Add 3–5 minute Loom/YouTube/Drive demo video link here once recorded]`
+- **3–5 Minute Walkthrough Video:** [Watch InvoiceGuard Demo Video](https://drive.google.com/file/d/1J3qTBWSaGYZaswpV1ohEcTcvNKrq4T9x/view?usp=drive_link)
 
 ### Website Workflow Walkthrough
 

@@ -211,6 +211,7 @@ export interface DuplicateMatch {
   matchedVendorTaxId?: string | null;
   matchedInvoiceNumber: string | null;
   matchedFilename: string;
+  isRedacted?: boolean;
 }
 
 export interface DuplicateCheckResult {

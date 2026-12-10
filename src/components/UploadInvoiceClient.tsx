@@ -189,8 +189,9 @@ export function UploadInvoiceClient() {
         >
           <InfoIcon className="w-4 h-4 text-primary shrink-0 mt-0.5" />
           <span className="font-body text-body-sm">
-            This prototype is intended for synthetic test invoices. Do not upload
-            confidential financial documents.
+            Public Demo Notice: Upload synthetic invoices only. Do not upload
+            real, personal, or confidential financial documents. Uploaded invoices
+            are scoped to your browser session.
           </span>
         </div>
 

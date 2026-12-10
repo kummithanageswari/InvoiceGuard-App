@@ -13,8 +13,10 @@ import { PATCH as workspaceReviewRoute } from '@/app/api/workspace/invoices/[id]
 import { proxy } from '@/proxy';
 import {
   DEMO_SESSION_COOKIE_NAME,
+  createSignedDemoSessionCookieValue,
   isLocalDevAuthBypassActive,
   isPublicDemoModeEnabled,
+  resolveSsrCallerContext,
 } from '@/utils/auth';
 import * as mongodbModule from '@/lib/mongodb';
 import { InvoiceModel } from '@/models/Invoice';
@@ -911,13 +913,15 @@ describe('Human verification and review workflow', () => {
     vi.stubEnv('PUBLIC_UPLOAD_RATE_LIMIT_WINDOW_MS', '600000');
     expect(isPublicDemoModeEnabled()).toBe(true);
 
-    // UI pages and workspace reads pass proxy without Basic Auth
+    // UI pages and workspace reads pass proxy without Basic Auth and prevent shared CDN caching
     const publicRootRes = proxy(
       new NextRequest('https://invoiceguard-demo.vercel.app/', {
         headers: { host: 'invoiceguard-demo.vercel.app' },
       })
     );
     expect(publicRootRes.status).toBe(200);
+    expect(publicRootRes.headers.get('cache-control')).toContain('no-store');
+    expect(publicRootRes.headers.get('vary')).toContain('Cookie');
 
     const publicHistoryPageRes = proxy(
       new NextRequest('https://invoiceguard-demo.vercel.app/invoices', {
@@ -926,7 +930,7 @@ describe('Human verification and review workflow', () => {
     );
     expect(publicHistoryPageRes.status).toBe(200);
 
-    vi.spyOn(InvoiceModel, 'find').mockReturnValue({
+    const findSpy = vi.spyOn(InvoiceModel, 'find').mockReturnValue({
       sort: vi.fn().mockReturnValue({
         skip: vi.fn().mockReturnValue({
           limit: vi.fn().mockReturnValue({
@@ -937,13 +941,26 @@ describe('Human verification and review workflow', () => {
     } as unknown as ReturnType<typeof InvoiceModel.find>);
     vi.spyOn(InvoiceModel, 'countDocuments').mockResolvedValue(0);
 
+    // Anonymous / missing cookie history query restricts to explicit baseline allowlist only (never { demoSessionHash: null })
     const publicWorkspaceList = await workspaceListRoute(
-      new NextRequest('https://invoiceguard-demo.vercel.app/api/workspace/invoices', {
-        method: 'GET',
-        headers: { host: 'invoiceguard-demo.vercel.app' },
-      })
+      new NextRequest(
+        'https://invoiceguard-demo.vercel.app/api/workspace/invoices?q=Sample&status=BLOCKED',
+        {
+          method: 'GET',
+          headers: { host: 'invoiceguard-demo.vercel.app' },
+        }
+      )
     );
     expect(publicWorkspaceList.status).toBe(200);
+    expect(publicWorkspaceList.headers.get('cache-control')).toContain('no-store');
+    expect(publicWorkspaceList.headers.get('vary')).toContain('Cookie');
+    expect(findSpy).toHaveBeenCalledWith({
+      $and: [
+        { $or: [{ isPublicBaselineSample: true }] },
+        { status: 'BLOCKED' },
+        { $or: expect.any(Array) },
+      ],
+    });
 
     // 3. Direct REST API endpoints still enforce token auth even in PUBLIC_DEMO_MODE=true
     const directUnauthDelete = await deleteInvoiceRoute(
@@ -954,7 +971,7 @@ describe('Human verification and review workflow', () => {
     );
     expect(directUnauthDelete.status).toBe(401);
 
-    // 4. Existing baseline records (no demoSessionHash) cannot be modified or deleted by public visitors
+    // 4A. Explicitly allowlisted baseline record is readable (200) but protected against PATCH/DELETE (403)
     const baselineValidation = validateInvoiceData(FIXTURE_CLEAN_INVOICE);
     vi.spyOn(InvoiceModel, 'findById').mockImplementation((() => ({
       _id: invoiceId,
@@ -971,6 +988,7 @@ describe('Human verification and review workflow', () => {
       reviewNotes: null,
       reviewedAt: null,
       demoSessionHash: null,
+      isPublicBaselineSample: true,
       version: 1,
       createdAt: baseUpdatedAt,
       updatedAt: baseUpdatedAt,
@@ -979,9 +997,42 @@ describe('Human verification and review workflow', () => {
           _id: invoiceId,
           status: 'BLOCKED',
           demoSessionHash: null,
+          isPublicBaselineSample: true,
         }),
       }),
+      lean: vi.fn().mockResolvedValue({
+        _id: invoiceId,
+        originalFilename: 'baseline.pdf',
+        fileMimeType: 'application/pdf',
+        fileHash: 'a'.repeat(64),
+        extractedData: FIXTURE_CLEAN_INVOICE,
+        correctedData: null,
+        normalizedVendorName: 'abc office supplies ltd.',
+        normalizedInvoiceNumber: 'inv-2026-001',
+        validation: baselineValidation,
+        duplicateMatches: [],
+        status: 'BLOCKED',
+        reviewNotes: null,
+        reviewedAt: null,
+        demoSessionHash: null,
+        isPublicBaselineSample: true,
+        version: 1,
+        createdAt: baseUpdatedAt,
+        updatedAt: baseUpdatedAt,
+      }),
     })) as unknown as typeof InvoiceModel.findById);
+
+    const baselineGetRes = await workspaceGetRoute(
+      new NextRequest(
+        `https://invoiceguard-demo.vercel.app/api/workspace/invoices/${invoiceId}`,
+        {
+          method: 'GET',
+          headers: publicHeaders,
+        }
+      ),
+      { params: Promise.resolve({ id: invoiceId }) }
+    );
+    expect(baselineGetRes.status).toBe(200);
 
     const baselinePatchRes = await workspaceReviewRoute(
       new NextRequest(
@@ -1011,6 +1062,42 @@ describe('Human verification and review workflow', () => {
     const baselineDeleteJson = await baselineDeleteRes.json();
     expect(baselineDeleteRes.status).toBe(403);
     expect(baselineDeleteJson.error.code).toBe('RECORD_PROTECTED_IN_PUBLIC_DEMO');
+
+    // 4B. Unowned non-allowlisted record (demoSessionHash: null, isPublicBaselineSample: false) returns 404
+    const unownedDoc = {
+      _id: invoiceId,
+      originalFilename: 'private-api-upload.pdf',
+      fileMimeType: 'application/pdf',
+      fileHash: 'b'.repeat(64),
+      extractedData: FIXTURE_CLEAN_INVOICE,
+      correctedData: null,
+      normalizedVendorName: 'abc office supplies ltd.',
+      normalizedInvoiceNumber: 'inv-2026-001',
+      validation: baselineValidation,
+      duplicateMatches: [],
+      status: 'READY_FOR_REVIEW',
+      reviewNotes: null,
+      reviewedAt: null,
+      demoSessionHash: null,
+      isPublicBaselineSample: false,
+      version: 1,
+      createdAt: baseUpdatedAt,
+      updatedAt: baseUpdatedAt,
+    };
+    vi.spyOn(InvoiceModel, 'findById').mockImplementation((() => ({
+      ...unownedDoc,
+      select: vi.fn().mockReturnValue({ lean: vi.fn().mockResolvedValue(unownedDoc) }),
+      lean: vi.fn().mockResolvedValue(unownedDoc),
+    })) as unknown as typeof InvoiceModel.findById);
+
+    const unownedGetRes = await workspaceGetRoute(
+      new NextRequest(
+        `https://invoiceguard-demo.vercel.app/api/workspace/invoices/${invoiceId}`,
+        { method: 'GET', headers: publicHeaders }
+      ),
+      { params: Promise.resolve({ id: invoiceId }) }
+    );
+    expect(unownedGetRes.status).toBe(404);
 
     // 5. Public upload mints signed HttpOnly session cookie, scopes newly created upload, and rate-limits excess uploads
     vi.spyOn(extractionService, 'extractInvoiceWithGemini').mockResolvedValue({
@@ -1155,5 +1242,167 @@ describe('Human verification and review workflow', () => {
     const upload3Json = await upload3Res.json();
     expect(upload3Res.status).toBe(429);
     expect(upload3Json.error.code).toBe('RATE_LIMITED');
+  });
+
+  it('enforces strict cross-session read/write/delete 404 isolation for independent, missing, and forged cookies and SSR context', async () => {
+    vi.stubEnv('PUBLIC_DEMO_MODE', 'true');
+    const publicHeaders = {
+      origin: 'https://invoiceguard-demo.vercel.app',
+      host: 'invoiceguard-demo.vercel.app',
+    };
+
+    const sessionA = createSignedDemoSessionCookieValue();
+    const sessionB = createSignedDemoSessionCookieValue();
+    const privateDocA = {
+      _id: invoiceId,
+      originalFilename: 'session-a-secret.pdf',
+      fileMimeType: 'application/pdf',
+      fileHash: 'f'.repeat(64),
+      extractedData: FIXTURE_CLEAN_INVOICE,
+      correctedData: null,
+      normalizedVendorName: 'abc office supplies ltd.',
+      normalizedInvoiceNumber: 'inv-2026-001',
+      validation: validateInvoiceData(FIXTURE_CLEAN_INVOICE),
+      duplicateMatches: [],
+      status: 'READY_FOR_REVIEW',
+      reviewNotes: null,
+      reviewedAt: null,
+      demoSessionHash: sessionA.sessionHash,
+      isPublicBaselineSample: false,
+      version: 1,
+      createdAt: baseUpdatedAt,
+      updatedAt: baseUpdatedAt,
+    };
+
+    vi.spyOn(InvoiceModel, 'findById').mockImplementation((() => ({
+      ...privateDocA,
+      select: vi.fn().mockReturnValue({ lean: vi.fn().mockResolvedValue(privateDocA) }),
+      lean: vi.fn().mockResolvedValue(privateDocA),
+    })) as unknown as typeof InvoiceModel.findById);
+
+    // Owner Session A can read directly
+    const aGet = await workspaceGetRoute(
+      new NextRequest(
+        `https://invoiceguard-demo.vercel.app/api/workspace/invoices/${invoiceId}`,
+        {
+          method: 'GET',
+          headers: {
+            ...publicHeaders,
+            cookie: `${DEMO_SESSION_COOKIE_NAME}=${sessionA.cookieValue}`,
+          },
+        }
+      ),
+      { params: Promise.resolve({ id: invoiceId }) }
+    );
+    expect(aGet.status).toBe(200);
+
+    // Independent Session B, missing cookie, and forged cookie all receive 404 on GET/PATCH/DELETE
+    const unauthorizedCookies = [
+      undefined,
+      `${DEMO_SESSION_COOKIE_NAME}=forged-id.invalid-signature`,
+      `${DEMO_SESSION_COOKIE_NAME}=${sessionB.cookieValue}`,
+    ];
+    for (const cookieHeader of unauthorizedCookies) {
+      const headersWithCookie = {
+        ...publicHeaders,
+        ...(cookieHeader ? { cookie: cookieHeader } : {}),
+      };
+
+      const resGet = await workspaceGetRoute(
+        new NextRequest(
+          `https://invoiceguard-demo.vercel.app/api/workspace/invoices/${invoiceId}`,
+          { method: 'GET', headers: headersWithCookie }
+        ),
+        { params: Promise.resolve({ id: invoiceId }) }
+      );
+      expect(resGet.status).toBe(404);
+
+      const resPatch = await workspaceReviewRoute(
+        new NextRequest(
+          `https://invoiceguard-demo.vercel.app/api/workspace/invoices/${invoiceId}/review`,
+          {
+            method: 'PATCH',
+            headers: { ...headersWithCookie, 'content-type': 'application/json' },
+            body: JSON.stringify({ action: 'hold', expectedVersion: 1 }),
+          }
+        ),
+        { params: Promise.resolve({ id: invoiceId }) }
+      );
+      expect(resPatch.status).toBe(404);
+
+      const resDelete = await workspaceDeleteRoute(
+        new NextRequest(
+          `https://invoiceguard-demo.vercel.app/api/workspace/invoices/${invoiceId}`,
+          { method: 'DELETE', headers: headersWithCookie }
+        ),
+        { params: Promise.resolve({ id: invoiceId }) }
+      );
+      expect(resDelete.status).toBe(404);
+    }
+
+    // History query for Session B scopes strictly to allowlisted baselines OR Session B hash (never Session A hash)
+    const findSpy = vi.spyOn(InvoiceModel, 'find').mockReturnValue({
+      sort: vi.fn().mockReturnValue({
+        skip: vi.fn().mockReturnValue({
+          limit: vi.fn().mockReturnValue({
+            lean: vi.fn().mockResolvedValue([]),
+          }),
+        }),
+      }),
+    } as unknown as ReturnType<typeof InvoiceModel.find>);
+    vi.spyOn(InvoiceModel, 'countDocuments').mockResolvedValue(0);
+
+    await workspaceListRoute(
+      new NextRequest('https://invoiceguard-demo.vercel.app/api/workspace/invoices', {
+        method: 'GET',
+        headers: {
+          ...publicHeaders,
+          cookie: `${DEMO_SESSION_COOKIE_NAME}=${sessionB.cookieValue}`,
+        },
+      })
+    );
+    expect(findSpy).toHaveBeenCalledWith({
+      $or: [
+        { isPublicBaselineSample: true },
+        { demoSessionHash: sessionB.sessionHash },
+      ],
+    });
+
+    // SSR caller context resolves signed session cookie, ignores forged cookies, and honors Basic auth in protected mode
+    expect(
+      resolveSsrCallerContext({
+        host: 'invoiceguard-demo.vercel.app',
+        headers: new Headers(),
+        sessionCookieValue: sessionA.cookieValue,
+      })
+    ).toEqual({
+      isPublicDemoVisitor: true,
+      demoSessionHash: sessionA.sessionHash,
+    });
+
+    expect(
+      resolveSsrCallerContext({
+        host: 'invoiceguard-demo.vercel.app',
+        headers: new Headers(),
+        sessionCookieValue: 'tampered.sig',
+      })
+    ).toEqual({
+      isPublicDemoVisitor: true,
+      demoSessionHash: null,
+    });
+
+    vi.stubEnv('PUBLIC_DEMO_MODE', 'false');
+    expect(
+      resolveSsrCallerContext({
+        host: 'invoiceguard-demo.vercel.app',
+        headers: new Headers({
+          authorization: `Basic ${Buffer.from('reviewer:demo-secret-token-1234').toString('base64')}`,
+        }),
+        sessionCookieValue: undefined,
+      })
+    ).toEqual({
+      isPublicDemoVisitor: false,
+      demoSessionHash: null,
+    });
   });
 });

@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { getPublicDemoBaselineIds } from '@/lib/env';
 import { connectToDatabase } from '@/lib/mongodb';
 import { InvoiceModel, type InvoiceDocument } from '@/models/Invoice';
 import { extractedInvoiceSchema } from '@/schemas/invoice.schema';
@@ -85,10 +86,80 @@ type SerializableInvoice = {
   discrepancyClassification?: DiscrepancyClassification | null;
   reviewNotes?: string | null;
   reviewedAt?: Date | null;
+  demoSessionHash?: string | null;
+  isPublicBaselineSample?: boolean;
   version?: number;
   createdAt: Date;
   updatedAt: Date;
 };
+
+function getBaselineAllowlistSet(): Set<string> {
+  return new Set(getPublicDemoBaselineIds());
+}
+
+export function isInvoiceVisibleToCaller(
+  doc: {
+    _id: unknown;
+    demoSessionHash?: string | null;
+    isPublicBaselineSample?: boolean;
+  },
+  callerContext?: PublicDemoCallerContext
+): boolean {
+  if (!callerContext?.isPublicDemoVisitor) {
+    return true;
+  }
+
+  if (doc.isPublicBaselineSample === true) {
+    return true;
+  }
+
+  if (getBaselineAllowlistSet().has(String(doc._id))) {
+    return true;
+  }
+
+  return Boolean(
+    callerContext.demoSessionHash &&
+      doc.demoSessionHash &&
+      doc.demoSessionHash === callerContext.demoSessionHash
+  );
+}
+
+export function isInvoiceOwnedByCallerSession(
+  doc: { demoSessionHash?: string | null },
+  callerContext?: PublicDemoCallerContext
+): boolean {
+  if (!callerContext?.isPublicDemoVisitor) {
+    return true;
+  }
+  return Boolean(
+    callerContext.demoSessionHash &&
+      doc.demoSessionHash &&
+      doc.demoSessionHash === callerContext.demoSessionHash
+  );
+}
+
+export function buildPublicDemoVisibilityFilter(
+  callerContext?: PublicDemoCallerContext
+): Record<string, unknown> {
+  if (!callerContext?.isPublicDemoVisitor) {
+    return {};
+  }
+
+  const orClauses: Record<string, unknown>[] = [{ isPublicBaselineSample: true }];
+  const baselineObjectIds = getPublicDemoBaselineIds()
+    .filter((id) => mongoose.Types.ObjectId.isValid(id))
+    .map((id) => new mongoose.Types.ObjectId(id));
+
+  if (baselineObjectIds.length > 0) {
+    orClauses.push({ _id: { $in: baselineObjectIds } });
+  }
+
+  if (callerContext.demoSessionHash) {
+    orClauses.push({ demoSessionHash: callerContext.demoSessionHash });
+  }
+
+  return { $or: orClauses };
+}
 
 function serializeInvoice(doc: InvoiceDocument | SerializableInvoice): InvoiceDto {
   const plain: SerializableInvoice =
@@ -184,6 +255,7 @@ export async function processUploadedInvoice(params: {
   mimeType: SupportedMimeType;
   buffer: Buffer;
   demoSessionHash?: string | null;
+  callerContext?: PublicDemoCallerContext;
 }): Promise<InvoiceDto> {
   const fileHash = computeSha256(params.buffer);
   const extraction = await extractInvoiceWithGemini({
@@ -198,12 +270,18 @@ export async function processUploadedInvoice(params: {
   const validation = validateInvoiceData(extraction.data);
 
   await connectToDatabase();
-  const duplicates = await detectDuplicates({
-    fileHash,
-    normalizedVendorName,
-    normalizedVendorTaxId,
-    normalizedInvoiceNumber,
-  });
+  const duplicates = await detectDuplicates(
+    {
+      fileHash,
+      normalizedVendorName,
+      normalizedVendorTaxId,
+      normalizedInvoiceNumber,
+    },
+    params.callerContext ??
+      (params.demoSessionHash
+        ? { isPublicDemoVisitor: true, demoSessionHash: params.demoSessionHash }
+        : undefined)
+  );
 
   const status = determineInvoiceStatus(validation, duplicates);
 
@@ -222,18 +300,22 @@ export async function processUploadedInvoice(params: {
     reviewNotes: null,
     reviewedAt: null,
     demoSessionHash: params.demoSessionHash ?? null,
+    isPublicBaselineSample: false,
     version: 1,
   });
 
   return serializeInvoice(created);
 }
 
-export async function listInvoices(params: {
-  q?: string;
-  status?: InvoiceStatus;
-  page: number;
-  limit: number;
-}): Promise<{
+export async function listInvoices(
+  params: {
+    q?: string;
+    status?: InvoiceStatus;
+    page: number;
+    limit: number;
+  },
+  callerContext?: PublicDemoCallerContext
+): Promise<{
   items: InvoiceDto[];
   pagination: {
     page: number;
@@ -244,22 +326,37 @@ export async function listInvoices(params: {
 }> {
   await connectToDatabase();
 
-  const filter: Record<string, unknown> = {};
-  if (params.status) {
-    filter.status = params.status;
+  const andClauses: Record<string, unknown>[] = [];
+  const visibilityFilter = buildPublicDemoVisibilityFilter(callerContext);
+  if (Object.keys(visibilityFilter).length > 0) {
+    andClauses.push(visibilityFilter);
   }
+
+  if (params.status) {
+    andClauses.push({ status: params.status });
+  }
+
   if (params.q && params.q.trim().length > 0) {
     const safePattern = new RegExp(escapeRegex(params.q.trim()), 'i');
-    filter.$or = [
-      { originalFilename: safePattern },
-      { 'extractedData.vendorName': safePattern },
-      { 'extractedData.vendorTaxId': safePattern },
-      { 'extractedData.invoiceNumber': safePattern },
-      { 'correctedData.vendorName': safePattern },
-      { 'correctedData.vendorTaxId': safePattern },
-      { 'correctedData.invoiceNumber': safePattern },
-    ];
+    andClauses.push({
+      $or: [
+        { originalFilename: safePattern },
+        { 'extractedData.vendorName': safePattern },
+        { 'extractedData.vendorTaxId': safePattern },
+        { 'extractedData.invoiceNumber': safePattern },
+        { 'correctedData.vendorName': safePattern },
+        { 'correctedData.vendorTaxId': safePattern },
+        { 'correctedData.invoiceNumber': safePattern },
+      ],
+    });
   }
+
+  const filter: Record<string, unknown> =
+    andClauses.length === 0
+      ? {}
+      : andClauses.length === 1
+        ? andClauses[0]!
+        : { $and: andClauses };
 
   const skip = (params.page - 1) * params.limit;
   const [docs, totalItems] = await Promise.all([
@@ -282,7 +379,10 @@ export async function listInvoices(params: {
   };
 }
 
-export async function getInvoiceById(id: string): Promise<InvoiceDto> {
+export async function getInvoiceById(
+  id: string,
+  callerContext?: PublicDemoCallerContext
+): Promise<InvoiceDto> {
   if (!mongoose.Types.ObjectId.isValid(id)) {
     throw new AppError(
       'INVALID_ID',
@@ -293,7 +393,7 @@ export async function getInvoiceById(id: string): Promise<InvoiceDto> {
 
   await connectToDatabase();
   const doc = await InvoiceModel.findById(id).lean();
-  if (!doc) {
+  if (!doc || !isInvoiceVisibleToCaller(doc as SerializableInvoice, callerContext)) {
     throw new AppError('INVOICE_NOT_FOUND', `Invoice "${id}" was not found.`, 404);
   }
 
@@ -314,10 +414,10 @@ export async function deleteInvoiceById(
 
   await connectToDatabase();
   const existing = await InvoiceModel.findById(id)
-    .select({ _id: 1, status: 1, demoSessionHash: 1 })
+    .select({ _id: 1, status: 1, demoSessionHash: 1, isPublicBaselineSample: 1 })
     .lean();
 
-  if (!existing) {
+  if (!existing || !isInvoiceVisibleToCaller(existing, callerContext)) {
     throw new AppError('INVOICE_NOT_FOUND', `Invoice "${id}" was not found.`, 404);
   }
 
@@ -329,15 +429,12 @@ export async function deleteInvoiceById(
     );
   }
 
-  if (callerContext?.isPublicDemoVisitor) {
-    const ownerHash = existing.demoSessionHash ?? null;
-    if (!ownerHash || !callerContext.demoSessionHash || ownerHash !== callerContext.demoSessionHash) {
-      throw new AppError(
-        'RECORD_PROTECTED_IN_PUBLIC_DEMO',
-        'Existing invoice records are protected against unauthorized deletion in public demo mode. Only unconfirmed invoices uploaded in your current browser session may be deleted.',
-        403
-      );
-    }
+  if (callerContext?.isPublicDemoVisitor && !isInvoiceOwnedByCallerSession(existing, callerContext)) {
+    throw new AppError(
+      'RECORD_PROTECTED_IN_PUBLIC_DEMO',
+      'Baseline and protected invoice records cannot be deleted in public demo mode. Only unconfirmed invoices uploaded in your current browser session may be deleted.',
+      403
+    );
   }
 
   // Atomic filter prevents deleting an invoice that concurrently transitioned to REVIEWED
@@ -382,19 +479,16 @@ export async function reviewInvoice(
 
   await connectToDatabase();
   const existing = await InvoiceModel.findById(id);
-  if (!existing) {
+  if (!existing || !isInvoiceVisibleToCaller(existing, callerContext)) {
     throw new AppError('INVOICE_NOT_FOUND', `Invoice "${id}" was not found.`, 404);
   }
 
-  if (callerContext?.isPublicDemoVisitor) {
-    const ownerHash = existing.demoSessionHash ?? null;
-    if (!ownerHash || !callerContext.demoSessionHash || ownerHash !== callerContext.demoSessionHash) {
-      throw new AppError(
-        'RECORD_PROTECTED_IN_PUBLIC_DEMO',
-        'Existing invoice records are protected against unauthorized modification in public demo mode. Upload a new synthetic invoice to test corrections, revalidation, hold, or confirmation.',
-        403
-      );
-    }
+  if (callerContext?.isPublicDemoVisitor && !isInvoiceOwnedByCallerSession(existing, callerContext)) {
+    throw new AppError(
+      'RECORD_PROTECTED_IN_PUBLIC_DEMO',
+      'Baseline and protected invoice records cannot be modified in public demo mode. Upload a new synthetic invoice to test corrections, revalidation, hold, or confirmation.',
+      403
+    );
   }
 
   if (input.expectedVersion !== undefined && existing.version !== input.expectedVersion) {
@@ -447,13 +541,16 @@ export async function reviewInvoice(
   const normalizedVendorTaxId = normalizeVendorTaxId(effectiveData.vendorTaxId);
   const normalizedInvoiceNumber = normalizeInvoiceNumber(effectiveData.invoiceNumber);
   const validation = validateInvoiceData(effectiveData);
-  const duplicates = await detectDuplicates({
-    fileHash: existing.fileHash,
-    normalizedVendorName,
-    normalizedVendorTaxId,
-    normalizedInvoiceNumber,
-    excludeInvoiceId: id,
-  });
+  const duplicates = await detectDuplicates(
+    {
+      fileHash: existing.fileHash,
+      normalizedVendorName,
+      normalizedVendorTaxId,
+      normalizedInvoiceNumber,
+      excludeInvoiceId: id,
+    },
+    callerContext
+  );
 
   const SUPPLIER_ERROR_NOTE_REGEX =
     /\bgenuine\s+supplier(?:\s+invoice)?\s+error\b/i;

@@ -1,9 +1,15 @@
+import { cookies, headers } from 'next/headers';
 import Link from 'next/link';
+import { notFound } from 'next/navigation';
 import { AppShell } from '@/components/AppShell';
 import { AlertCircleIcon, ArrowLeftIcon } from '@/components/Icons';
 import { InvoiceReviewClient } from '@/components/InvoiceReviewClient';
 import { getInvoiceById } from '@/services/invoice.service';
 import { AppError } from '@/utils/api-response';
+import {
+  DEMO_SESSION_COOKIE_NAME,
+  resolveSsrCallerContext,
+} from '@/utils/auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,15 +18,27 @@ export default async function InvoiceReviewPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const { id } = await params;
+  const [{ id }, headerStore, cookieStore] = await Promise.all([
+    params,
+    headers(),
+    cookies(),
+  ]);
+  const callerContext = resolveSsrCallerContext({
+    host: headerStore.get('host'),
+    headers: headerStore,
+    sessionCookieValue: cookieStore.get(DEMO_SESSION_COOKIE_NAME)?.value,
+  });
 
   let invoice = null;
   let errorMessage = 'Unable to load the requested invoice record.';
 
   try {
-    invoice = await getInvoiceById(id);
+    invoice = await getInvoiceById(id, callerContext);
   } catch (error: unknown) {
     if (error instanceof AppError) {
+      if (error.statusCode === 404) {
+        notFound();
+      }
       errorMessage = error.message;
     }
   }

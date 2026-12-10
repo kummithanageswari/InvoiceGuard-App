@@ -1,20 +1,48 @@
 # Verification Log
 
-Last updated: 2026-12-08
+Last updated: 2026-12-10
+
+---
+
+## 0. Public-Access Security Audit & Cross-Session Read Isolation Remediation (`2026-12-09` -> `2026-12-10`)
+
+### Pre-Patch Live Production Audit (`2026-12-09`, `https://invoiceguard-app.vercel.app/`)
+Conducted against the earlier live Vercel production deployment (`PUBLIC_DEMO_MODE=true`) and MongoDB Atlas cluster on `2026-12-09` using non-destructive read probes, two independent isolated HTTP cookie-jar sessions (`Session A` and `Session B`), direct REST API calls, malformed/oversized file upload checks, and live synthetic upload + duplicate + cleanup checks (zero pre-existing records modified or deleted).
+
+> **Deployment Status Note (`2026-12-10`):** The cross-session read-isolation fix below was implemented and verified locally (`43/43` unit/route tests, `lint`, `typecheck`, `build`), and only the `5` audited baseline records in MongoDB were tagged `isPublicBaselineSample: true` (`3` non-baseline session records kept `isPublicBaselineSample: false`). **Production verification of the updated read-isolation behavior on `https://invoiceguard-app.vercel.app/` is pending until this updated code is pushed and redeployed to Vercel.**
+
+### Audit Summary Matrix
+
+| # | Security Check | Status | Observed Evidence |
+|---|---|---|---|
+| **1** | Public visitor access without sign-in prompt | **PASS** | `GET /`, `GET /invoices`, `GET /api/health`, and `GET /api/workspace/invoices` returned `200 OK` with no `WWW-Authenticate` challenge. |
+| **2** | Existing MongoDB records are non-confidential synthetic data | **PASS** | Audited all `7` records in `invoiceguard.invoices`: all use synthetic vendors (`Thames Valley Civil Supplies Ltd.`, `Cotswold Water Infrastructure Ltd.`, `Sample Oak Office Supplies`, `Sample Cedar Print Services`, `Sample Lotus Stationery`, `Sample Fern Maintenance`), `vendorTaxId: null`, and sample addresses. |
+| **3** | Prevent unauthorized modify/delete & confidential data exposure | **PARTIAL (Pre-patch: PASS write/delete, FAIL read isolation) — Remediated locally `2026-12-10` (pending Vercel redeploy)** | On the pre-patch `2026-12-09` deployment, Session B attempting `PATCH`/`DELETE` received `403 RECORD_PROTECTED_IN_PUBLIC_DEMO` and `REVIEWED` deletion returned `409`, while `GET /invoices` and `GET /api/workspace/invoices/[id]` exposed all collection records (`200 OK`). **Local Remediation (`2026-12-10`):** Enforced session-hash read isolation across `listInvoices`, `getInvoiceById`, `/invoices`, `/invoices/[id]`, `/api/workspace/*`, and `/api/invoices*` (`404 INVOICE_NOT_FOUND` / `notFound()` for private records), restricted baseline exposure strictly to explicitly allowlisted synthetic samples (`isPublicBaselineSample: true` / `PUBLIC_DEMO_BASELINE_IDS`), redacted cross-session `duplicateMatches`, and added `Cache-Control: private, no-store...` + `Vary: Cookie, Authorization`. |
+| **4** | Two-session isolation & direct API auth (`Session A` vs `Session B`) | **PASS (write/delete & API auth)** | Session A uploaded synthetic PDF (`201`, minted `HttpOnly` `ig_demo_session` cookie, modified own upload to `ON_HOLD` `200`, deleted only its 2 synthetic test records `200`, final live count restored to `7`). Session B failed `PATCH` (`403`) & `DELETE` (`403`) on Session A's record. Cross-origin (`Origin: https://evil.example.com`) `POST`/`PATCH`/`DELETE` returned `403 FORBIDDEN_ORIGIN`. Direct `/api/invoices*` without token returned `401 UNAUTHORIZED` across `GET`, `POST`, `PATCH`, `DELETE`. *(Tested via two isolated HTTP cookie-jar sessions + SSR HTML checks; headless Chromium UI clicks were not executed.)* |
+| **5** | Credentials, API keys & tokens never exposed | **PASS** | Inspected live HTML (`/`, `/invoices`, `/invoices/[id]`) and JSON (`/api/health`, `/api/workspace/invoices`, `/api/workspace/invoices/[id]`): zero occurrences of `MONGODB_URI`, `GEMINI_API_KEY`, `DEMO_ACCESS_TOKEN`, `mongodb+srv://`, `AIzaSy`, or internal `demoSessionHash`. |
+| **6** | Upload rate limiting, file type & file size validation | **PASS (live validation + headers; `429` unit-tested)** | Live `POST /api/workspace/invoices/extract` rejected `.txt` (`400 INVALID_FILE`), spoofed non-PDF magic bytes (`400 INVALID_FILE_SIGNATURE`), and `>4 MB` PDF (`413 FILE_TOO_LARGE`) before calling Gemini. Valid upload headers confirmed `X-RateLimit-Limit: 10`, decrementing `X-RateLimit-Remaining: 6 -> 5`. `429 RATE_LIMITED` cutoff was verified in `tests/review.test.ts` (live 11th request was intentionally not forced to conserve Gemini quota). |
+| **7** | Duplicate detection & deterministic validation | **PASS** | Live upload 1 (`audit-*.pdf`) parsed clean GBP total (`calculatedTotal: "120.00"`, `validation.overallState: "passed"`, `READY_FOR_REVIEW`). Re-uploading identical bytes detected Level 1 `EXACT_DUPLICATE_FILE` matching Session A's first upload (`status: "POSSIBLE_DUPLICATE"`). |
+| **8** | Protected mode (`PUBLIC_DEMO_MODE=false`) | **PASS (unit tests & live `/api/invoices*`)** | Live Vercel deployment had `PUBLIC_DEMO_MODE=true` active so Vercel live Basic Auth UI prompt was not toggled mid-audit (`NOT TESTED` on live Vercel UI without redeploy). Direct `/api/invoices*` enforced `401` live, and `tests/review.test.ts` verified `PUBLIC_DEMO_MODE=false` returns `401` Basic Auth on `proxy` & `/api/workspace/*`. |
+| **9** | MongoDB permissions & network access review | **FAIL (Over-privileged DB Role)** | Live `connectionStatus` showed authenticated user `invoiceguard_user@admin` holds `atlasAdmin@admin` role instead of least-privilege `readWrite@invoiceguard`. Combined with `0.0.0.0/0` Atlas IP allowlist required for Vercel dynamic egress, credential compromise blast radius is elevated. |
+
+### Key Security Recommendations & Remaining Limitations
+1. **Downgrade MongoDB User Role:** Change `invoiceguard_user` in MongoDB Atlas from `atlasAdmin@admin` to least-privilege **`readWrite` scoped strictly to the `invoiceguard` database**.
+2. **Redeploy & Verify Read Isolation Live on Vercel:** Push updated code to Vercel and re-verify two-session `404` read isolation, baseline-only history visibility, redacted duplicate responses, and `Cache-Control: private, no-store` headers against `https://invoiceguard-app.vercel.app/`.
+3. **Serverless Rate-Limit Persistence:** [rate-limit.ts](file:///C:/Users/me/.gemini/antigravity/scratch/invoiceguard/src/utils/rate-limit.ts) uses an in-memory `globalThis` map per serverless instance; replace with Redis / Upstash rate limiting for shared enforcement across concurrent Vercel instances.
+4. **Cross-Session Duplicate Signal Caveat:** Even with `matchedInvoiceId`, vendor details, and filenames redacted, `hasDuplicates: true` / `EXACT_DUPLICATE_FILE` still informs an uploader that a matching hash or normalized business identifier exists elsewhere in the database; disable `PUBLIC_DEMO_MODE=false` whenever strict multi-tenant secrecy (no shared duplicate existence signal) is required.
 
 ---
 
 ## 1. Latest Verified Automated Results (Current Submission State)
 
-Observed after all code changes (including generalized extraction/validation, `src/proxy.ts`, workspace BFF authorization, supplier-error/duplicate bypass locks, `DELETE /api/invoices/[id]`, and the React Portal Delete modal fix):
+Observed after all code changes (including cross-session `PUBLIC_DEMO_MODE` read isolation, explicit baseline allowlisting via `isPublicBaselineSample`/`PUBLIC_DEMO_BASELINE_IDS`, duplicate match redaction, `404` private invoice protection, `Cache-Control: private, no-store` + `Vary: Cookie, Authorization` anti-caching headers, signed `HttpOnly` demo session cookies, public upload rate limiting, `src/proxy.ts`, workspace BFF authorization, supplier-error/duplicate bypass locks, `DELETE /api/invoices/[id]`, and the React Portal Delete modal fix):
 
 | Check | Command | Result | Scope & Notes |
 |---|---|---|---|
-| **TypeScript Strict Check** | `npm run typecheck` (`tsc --noEmit`) | **PASSED** (`exit 0`) | Full `src/` and `tests/` verified with `strict: true`, `noUncheckedIndexedAccess: true`. |
-| **Automated Test Suite** | `npm run test` (`vitest run`) | **PASSED** (`4` files, **`40/40` tests**) | Mocked unit & route-handler tests: `tests/validation.test.ts` (`14`), `tests/duplicates.test.ts` (`7`), `tests/extraction.test.ts` (`9`), `tests/review.test.ts` (`10`, covering `DELETE /api/invoices/[id]` auth/`400`/`409 REVIEWED_INVOICE_PROTECTED`/atomic delete, duplicate & `GENUINE_SUPPLIER_ERROR` confirm blocking, and `src/proxy.ts` + `/api/workspace/*` auth checks). |
 | **ESLint** | `npm run lint` (`eslint .`) | **PASSED** (`0` errors, `0` warnings) | `eslint-config-next/core-web-vitals` + `eslint-config-next/typescript`. |
-| **Production Build** | `npm run build` (`next build --webpack`) | **PASSED** (`exit 0`) | Built `/`, `/invoices`, `/invoices/[id]`, `Proxy (Middleware)`, `/api/health`, `/api/invoices*`, `/api/workspace/invoices*`, and confirmed `440px` modal CSS compiled cleanly. |
-| **Live Local Server & Delete Guard Probe** | `GET /invoices`, `DELETE /api/workspace/invoices/<reviewed-id>` | **PASSED** | Live dev server confirmed `GET /invoices` `200 OK` and `DELETE` against an existing `REVIEWED` record returned `409 REVIEWED_INVOICE_PROTECTED`. |
+| **TypeScript Strict Check** | `npm run typecheck` (`tsc --noEmit`) | **PASSED** (`exit 0`) | Full `src/` and `tests/` verified with `strict: true`, `noUncheckedIndexedAccess: true`. |
+| **Automated Test Suite** | `npm run test` (`vitest run`) | **PASSED** (`4` files, **`43/43` tests**) | Mocked unit & route-handler tests: `tests/validation.test.ts` (`14`), `tests/duplicates.test.ts` (`8`, covering cross-session/unowned duplicate detail redaction), `tests/extraction.test.ts` (`9`), `tests/review.test.ts` (`12`, covering independent/missing/forged session `404` isolation across `GET`/`PATCH`/`DELETE` & SSR context, allowlisted baseline `200` read + `403` write/delete protection, history filter `$and` scoping, `429` upload rate limits, `no-store`/`Vary` headers, and protected `PUBLIC_DEMO_MODE=false` mode). |
+| **Production Build** | `npm run build` (`next build --webpack`) | **PASSED** (`exit 0`) | Built `/`, `/invoices`, `/invoices/[id]`, `Proxy (Middleware)`, `/api/health`, `/api/invoices*`, `/api/workspace/invoices*`. |
 
 ### Note on Windows Turbopack Build
 Running `next build` with default Turbopack on Windows without Developer Mode failed with `os error 5 (Access is denied)` when creating a `.next/node_modules/mongoose-*` junction point for `serverExternalPackages`. Configuring `"build": "next build --webpack"` resolved the build cleanly.

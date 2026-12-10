@@ -8,6 +8,7 @@ import {
   AlertCircleIcon,
   CheckCircle2Icon,
   InboxIcon,
+  InfoIcon,
   Loader2Icon,
   RefreshCwIcon,
   SearchIcon,
@@ -232,6 +233,20 @@ export function InvoiceHistoryClient({
       }
     >
       <main className="flex-1 min-w-0 p-md lg:p-lg max-w-7xl w-full mx-auto flex flex-col gap-lg">
+        {/* Synthetic-Only Public Demo Notice */}
+        <div
+          role="note"
+          className="flex items-start gap-sm p-md rounded bg-primary-container border border-outline text-on-primary-container"
+        >
+          <InfoIcon className="w-4 h-4 text-primary shrink-0 mt-0.5" />
+          <span className="font-body text-body-sm">
+            Public Demo Notice: Upload synthetic invoices only. Do not upload
+            real, personal, or confidential financial documents. Only verified
+            baseline samples and invoices uploaded in your current browser session
+            are shown.
+          </span>
+        </div>
+
         {/* Search & Filters Bar */}
         <search>
           <section

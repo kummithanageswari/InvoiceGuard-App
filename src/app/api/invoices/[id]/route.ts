@@ -17,9 +17,10 @@ export async function GET(
   try {
     const rate = enforceRateLimit(request, 'detail');
     assertDemoAccess(request);
+    const callerContext = getPublicDemoCallerContext(request);
 
     const { id } = await context.params;
-    const invoice = await getInvoiceById(id);
+    const invoice = await getInvoiceById(id, callerContext);
 
     return ok('Invoice retrieved successfully', invoice, 200, {
       'X-RateLimit-Limit': String(rate.limit),

@@ -11,17 +11,31 @@ import {
  * when deployed publicly (unless PUBLIC_DEMO_MODE=true or explicitly configured
  * local development mode) using standard HTTP Basic / Bearer authorization.
  */
+const PRIVATE_NO_STORE_HEADERS = {
+  'Cache-Control': 'private, no-store, no-cache, must-revalidate, max-age=0',
+  Pragma: 'no-cache',
+  Vary: 'Cookie, Authorization',
+} as const;
+
+function nextWithNoStoreHeaders(): NextResponse {
+  const response = NextResponse.next();
+  for (const [key, value] of Object.entries(PRIVATE_NO_STORE_HEADERS)) {
+    response.headers.set(key, value);
+  }
+  return response;
+}
+
 export function proxy(request: NextRequest) {
   const host = request.headers.get('host');
   if (isLocalDevAuthBypassActive(host) || isPublicDemoModeEnabled()) {
-    return NextResponse.next();
+    return nextWithNoStoreHeaders();
   }
 
   const token = extractDemoToken(request);
   if (token) {
     try {
       if (verifyDemoTokenMatch(token)) {
-        return NextResponse.next();
+        return nextWithNoStoreHeaders();
       }
     } catch {
       return new NextResponse(
@@ -32,7 +46,13 @@ export function proxy(request: NextRequest) {
             message: 'Server access configuration is invalid.',
           },
         }),
-        { status: 503, headers: { 'content-type': 'application/json' } }
+        {
+          status: 503,
+          headers: {
+            'content-type': 'application/json',
+            ...PRIVATE_NO_STORE_HEADERS,
+          },
+        }
       );
     }
   }
@@ -53,6 +73,7 @@ export function proxy(request: NextRequest) {
         headers: {
           'content-type': 'application/json',
           'WWW-Authenticate': 'Basic realm="InvoiceGuard Workspace"',
+          ...PRIVATE_NO_STORE_HEADERS,
         },
       }
     );
@@ -63,6 +84,7 @@ export function proxy(request: NextRequest) {
     headers: {
       'content-type': 'text/plain; charset=utf-8',
       'WWW-Authenticate': 'Basic realm="InvoiceGuard Workspace"',
+      ...PRIVATE_NO_STORE_HEADERS,
     },
   });
 }

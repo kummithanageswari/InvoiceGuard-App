@@ -150,8 +150,10 @@ export function extractBasicAuthPasswordOrUser(
   }
 }
 
-export function extractDemoToken(request: NextRequest): string | null {
-  const authHeader = request.headers.get('authorization');
+export function extractDemoTokenFromHeaders(headers: {
+  get(name: string): string | null;
+}): string | null {
+  const authHeader = headers.get('authorization');
   if (authHeader) {
     const bearerMatch = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
     if (bearerMatch?.[1]) {
@@ -164,12 +166,51 @@ export function extractDemoToken(request: NextRequest): string | null {
     }
   }
 
-  const demoHeader = request.headers.get('x-demo-token');
+  const demoHeader = headers.get('x-demo-token');
   if (demoHeader && demoHeader.trim().length > 0) {
     return demoHeader.trim();
   }
 
   return null;
+}
+
+export function extractDemoToken(request: NextRequest): string | null {
+  return extractDemoTokenFromHeaders(request.headers);
+}
+
+export function resolveSsrCallerContext(params: {
+  host?: string | null;
+  headers: { get(name: string): string | null };
+  sessionCookieValue?: string | null;
+}): PublicDemoCallerContext {
+  if (isLocalDevAuthBypassActive(params.host)) {
+    return { isPublicDemoVisitor: false, demoSessionHash: null };
+  }
+
+  const providedToken = extractDemoTokenFromHeaders(params.headers);
+  if (providedToken) {
+    try {
+      if (verifyDemoTokenMatch(providedToken)) {
+        return { isPublicDemoVisitor: false, demoSessionHash: null };
+      }
+    } catch {
+      // Fall through to fail-closed or public demo context
+    }
+  }
+
+  if (isPublicDemoModeEnabled()) {
+    const verified = verifySignedDemoSessionCookieValue(params.sessionCookieValue);
+    return {
+      isPublicDemoVisitor: true,
+      demoSessionHash: verified?.sessionHash ?? null,
+    };
+  }
+
+  // Protected mode fallback if an SSR route is somehow evaluated without valid token
+  return {
+    isPublicDemoVisitor: true,
+    demoSessionHash: null,
+  };
 }
 
 export function assertDemoAccess(request: NextRequest): void {

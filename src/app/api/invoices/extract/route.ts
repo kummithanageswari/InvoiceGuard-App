@@ -92,6 +92,7 @@ export async function POST(request: NextRequest) {
       mimeType: validated.mimeType,
       buffer: validated.buffer,
       demoSessionHash: callerContext.demoSessionHash,
+      callerContext,
     });
 
     return ok('Invoice processed successfully', invoice, 201, {

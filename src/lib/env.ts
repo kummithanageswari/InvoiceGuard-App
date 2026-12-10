@@ -85,6 +85,17 @@ const publicDemoModeSchema = z
   .default('false')
   .transform((val) => val === 'true');
 
+const publicDemoBaselineIdsSchema = z
+  .string()
+  .optional()
+  .default('')
+  .transform((raw) =>
+    raw
+      .split(',')
+      .map((item) => item.trim())
+      .filter((item) => /^[a-f0-9]{24}$/i.test(item))
+  );
+
 const publicUploadRateLimitMaxSchema = z.coerce
   .number()
   .int()
@@ -238,6 +249,15 @@ export function getPublicDemoModeEnv(): { PUBLIC_DEMO_MODE: boolean } {
     PUBLIC_DEMO_MODE:
       process.env.PUBLIC_DEMO_MODE?.trim().toLowerCase() || undefined,
   });
+}
+
+export function getPublicDemoBaselineIds(): string[] {
+  return parseOrThrow(
+    z.object({ PUBLIC_DEMO_BASELINE_IDS: publicDemoBaselineIdsSchema }),
+    {
+      PUBLIC_DEMO_BASELINE_IDS: process.env.PUBLIC_DEMO_BASELINE_IDS,
+    }
+  ).PUBLIC_DEMO_BASELINE_IDS;
 }
 
 export function getEnvHealthStatus(): {

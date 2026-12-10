@@ -622,15 +622,19 @@ export function InvoiceReviewClient({ initialInvoice }: InvoiceReviewClientProps
                   </div>
                 </div>
 
-                <Link
-                  href={`/invoices/${invoice.duplicateCheck.matches[0]?.matchedInvoiceId ?? ''}`}
-                  className="inline-flex items-center gap-xs px-sm py-xs rounded bg-surface text-on-surface border border-outline-strong hover:bg-surface-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0"
-                >
-                  <span className="font-label text-label-md">
-                    View Existing Invoice
-                  </span>
-                  <ExternalLinkIcon className="w-3.5 h-3.5" />
-                </Link>
+                {invoice.duplicateCheck.matches[0] &&
+                  !invoice.duplicateCheck.matches[0].isRedacted &&
+                  invoice.duplicateCheck.matches[0].matchedInvoiceId !== 'redacted' && (
+                    <Link
+                      href={`/invoices/${invoice.duplicateCheck.matches[0].matchedInvoiceId}`}
+                      className="inline-flex items-center gap-xs px-sm py-xs rounded bg-surface text-on-surface border border-outline-strong hover:bg-surface-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0"
+                    >
+                      <span className="font-label text-label-md">
+                        View Existing Invoice
+                      </span>
+                      <ExternalLinkIcon className="w-3.5 h-3.5" />
+                    </Link>
+                  )}
               </div>
 
               <div className="flex flex-col gap-sm">
@@ -673,12 +677,18 @@ export function InvoiceReviewClient({ initialInvoice }: InvoiceReviewClientProps
                       <span className="font-label text-label-md text-on-surface-variant">
                         Existing status
                       </span>
-                      <Link
-                        href={`/invoices/${match.matchedInvoiceId}`}
-                        className="font-label text-label-md text-primary hover:underline"
-                      >
-                        {formatStatusLabel(match.matchedStatus)}
-                      </Link>
+                      {match.isRedacted || match.matchedInvoiceId === 'redacted' ? (
+                        <span className="font-label text-label-md text-on-surface">
+                          {formatStatusLabel(match.matchedStatus)} (Details Redacted)
+                        </span>
+                      ) : (
+                        <Link
+                          href={`/invoices/${match.matchedInvoiceId}`}
+                          className="font-label text-label-md text-primary hover:underline"
+                        >
+                          {formatStatusLabel(match.matchedStatus)}
+                        </Link>
+                      )}
                     </div>
                   </div>
                 ))}

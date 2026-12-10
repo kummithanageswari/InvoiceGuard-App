@@ -19,6 +19,23 @@ export class AppError extends Error {
   }
 }
 
+const NO_STORE_HEADERS: Record<string, string> = {
+  'Cache-Control': 'private, no-store, no-cache, must-revalidate, max-age=0',
+  Pragma: 'no-cache',
+  Vary: 'Cookie, Authorization',
+};
+
+function mergeNoStoreHeaders(headers?: HeadersInit): Headers {
+  const merged = new Headers(NO_STORE_HEADERS);
+  if (headers) {
+    const incoming = new Headers(headers);
+    incoming.forEach((value, key) => {
+      merged.set(key, value);
+    });
+  }
+  return merged;
+}
+
 export function ok<T>(
   message: string,
   data: T,
@@ -31,7 +48,7 @@ export function ok<T>(
       message,
       data,
     },
-    { status, headers }
+    { status, headers: mergeNoStoreHeaders(headers) }
   );
 }
 
@@ -51,7 +68,7 @@ export function fail(
         ...(details !== undefined ? { details } : {}),
       },
     },
-    { status, headers }
+    { status, headers: mergeNoStoreHeaders(headers) }
   );
 }
 

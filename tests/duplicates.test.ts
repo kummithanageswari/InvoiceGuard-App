@@ -129,4 +129,94 @@ describe('Two-level duplicate detection', () => {
     expect(result.matches[0]?.duplicateCategory).toBe('POSSIBLE_BUSINESS_DUPLICATE');
     expect(result.matches[0]?.matchedStatus).toBe('BLOCKED');
   });
+
+  it('redacts cross-session and unowned non-allowlisted duplicate details in PUBLIC_DEMO_MODE while preserving own and baseline matches', () => {
+    const privateOtherSession: DuplicateCandidateRecord = {
+      ...existingRecord,
+      id: '6754000000000000000000aa',
+      status: 'REVIEWED',
+      demoSessionHash: 'other-session-hash-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      isPublicBaselineSample: false,
+      normalizedVendorTaxId: normalizeVendorTaxId('GB-998877665'),
+      vendorTaxId: 'GB-998877665',
+    };
+    const unownedNonAllowlisted: DuplicateCandidateRecord = {
+      ...existingRecord,
+      id: '6754000000000000000000bb',
+      fileHash: computeSha256(buildMinimalPdfBuffer('Unowned Doc')),
+      status: 'BLOCKED',
+      demoSessionHash: null,
+      isPublicBaselineSample: false,
+    };
+    const ownSessionRecord: DuplicateCandidateRecord = {
+      ...existingRecord,
+      id: '6754000000000000000000cc',
+      fileHash: computeSha256(buildMinimalPdfBuffer('Own Doc')),
+      demoSessionHash: 'caller-session-hash-cccccccccccccccccccccccccccccccccccccccccc',
+      isPublicBaselineSample: false,
+    };
+    const allowlistedBaseline: DuplicateCandidateRecord = {
+      ...existingRecord,
+      id: '6754000000000000000000dd',
+      fileHash: computeSha256(buildMinimalPdfBuffer('Baseline Doc')),
+      demoSessionHash: null,
+      isPublicBaselineSample: true,
+    };
+
+    const crossSessionResult = evaluateDuplicateCandidates(
+      {
+        fileHash: privateOtherSession.fileHash,
+        normalizedVendorName: privateOtherSession.normalizedVendorName,
+        normalizedVendorTaxId: privateOtherSession.normalizedVendorTaxId,
+        normalizedInvoiceNumber: privateOtherSession.normalizedInvoiceNumber,
+      },
+      [privateOtherSession],
+      {
+        isPublicDemoVisitor: true,
+        demoSessionHash: 'caller-session-hash-cccccccccccccccccccccccccccccccccccccccccc',
+      }
+    );
+
+    expect(crossSessionResult.hasDuplicates).toBe(true);
+    expect(crossSessionResult.hasReviewedDuplicate).toBe(true);
+    expect(crossSessionResult.matches[0]?.isRedacted).toBe(true);
+    expect(crossSessionResult.matches[0]?.matchedInvoiceId).toBe('redacted');
+    expect(crossSessionResult.matches[0]?.matchedVendorName).toBeNull();
+    expect(crossSessionResult.matches[0]?.matchedVendorTaxId).toBeNull();
+    expect(crossSessionResult.matches[0]?.matchedInvoiceNumber).toBeNull();
+    expect(crossSessionResult.matches[0]?.matchedFilename).not.toContain('abc-jan.pdf');
+    expect(crossSessionResult.matches[0]?.reason).not.toContain(privateOtherSession.id);
+
+    const unownedResult = evaluateDuplicateCandidates(
+      {
+        fileHash: unownedNonAllowlisted.fileHash,
+        normalizedVendorName: unownedNonAllowlisted.normalizedVendorName,
+        normalizedInvoiceNumber: unownedNonAllowlisted.normalizedInvoiceNumber,
+      },
+      [unownedNonAllowlisted],
+      { isPublicDemoVisitor: true, demoSessionHash: null }
+    );
+    expect(unownedResult.matches[0]?.isRedacted).toBe(true);
+    expect(unownedResult.matches[0]?.matchedInvoiceId).toBe('redacted');
+
+    const ownAndBaselineResult = evaluateDuplicateCandidates(
+      {
+        fileHash: ownSessionRecord.fileHash,
+        normalizedVendorName: allowlistedBaseline.normalizedVendorName,
+        normalizedInvoiceNumber: allowlistedBaseline.normalizedInvoiceNumber,
+      },
+      [ownSessionRecord, allowlistedBaseline],
+      {
+        isPublicDemoVisitor: true,
+        demoSessionHash: 'caller-session-hash-cccccccccccccccccccccccccccccccccccccccccc',
+      }
+    );
+    expect(ownAndBaselineResult.matches.every((m) => m.isRedacted === false)).toBe(true);
+    expect(ownAndBaselineResult.matches.some((m) => m.matchedInvoiceId === ownSessionRecord.id)).toBe(
+      true
+    );
+    expect(ownAndBaselineResult.matches.some((m) => m.matchedInvoiceId === allowlistedBaseline.id)).toBe(
+      true
+    );
+  });
 });

@@ -34,6 +34,7 @@ export interface InvoiceDocument extends Document {
   reviewNotes: string | null;
   reviewedAt: Date | null;
   demoSessionHash?: string | null;
+  isPublicBaselineSample?: boolean;
   version: number;
   createdAt: Date;
   updatedAt: Date;
@@ -187,6 +188,7 @@ const duplicateMatchSchema = new Schema<DuplicateMatch>(
     matchedVendorTaxId: { type: String, default: null },
     matchedInvoiceNumber: { type: String, default: null },
     matchedFilename: { type: String, required: true },
+    isRedacted: { type: Boolean, required: false },
   },
   { _id: false }
 );
@@ -217,6 +219,7 @@ const invoiceSchema = new Schema<InvoiceDocument>(
     reviewNotes: { type: String, default: null },
     reviewedAt: { type: Date, default: null },
     demoSessionHash: { type: String, default: null, index: true },
+    isPublicBaselineSample: { type: Boolean, default: false, index: true },
     version: { type: Number, required: true, default: 1 },
   },
   {

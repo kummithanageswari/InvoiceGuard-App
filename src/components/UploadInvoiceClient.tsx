@@ -42,6 +42,49 @@ function inferMimeType(file: File): string {
   return file.type || '';
 }
 
+async function detectBrowserFileMimeSignature(
+  file: File
+): Promise<string | null> {
+  try {
+    const headerBuffer = await file.slice(0, 8).arrayBuffer();
+    const bytes = new Uint8Array(headerBuffer);
+    if (
+      bytes.length >= 5 &&
+      bytes[0] === 0x25 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x44 &&
+      bytes[3] === 0x46 &&
+      bytes[4] === 0x2d
+    ) {
+      return 'application/pdf';
+    }
+    if (
+      bytes.length >= 3 &&
+      bytes[0] === 0xff &&
+      bytes[1] === 0xd8 &&
+      bytes[2] === 0xff
+    ) {
+      return 'image/jpeg';
+    }
+    if (
+      bytes.length >= 8 &&
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47 &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a
+    ) {
+      return 'image/png';
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function UploadInvoiceClient() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -52,7 +95,9 @@ export function UploadInvoiceClient() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [errorState, setErrorState] = useState<UploadErrorState | null>(null);
 
-  const handleCandidateFiles = (files: FileList | null | undefined) => {
+  const hasValidFile = Boolean(selectedFile && selectedMime);
+
+  const handleCandidateFiles = async (files: FileList | null | undefined) => {
     if (!files || files.length === 0) return;
 
     if (files.length > 1) {
@@ -104,9 +149,22 @@ export function UploadInvoiceClient() {
       return;
     }
 
+    const signatureMime = await detectBrowserFileMimeSignature(file);
+    if (!signatureMime || signatureMime !== mime) {
+      setSelectedFile(null);
+      setSelectedMime(null);
+      setErrorState({
+        title: 'Invalid or corrupted invoice file',
+        message:
+          'The file content does not match a valid PDF, JPG, JPEG, or PNG document. Please select a valid invoice file.',
+        keepFile: false,
+      });
+      return;
+    }
+
     setErrorState(null);
     setSelectedFile(file);
-    setSelectedMime(mime);
+    setSelectedMime(signatureMime);
   };
 
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
@@ -114,7 +172,7 @@ export function UploadInvoiceClient() {
     event.stopPropagation();
     setIsDragging(false);
     if (isProcessing) return;
-    handleCandidateFiles(event.dataTransfer.files);
+    void handleCandidateFiles(event.dataTransfer.files);
   };
 
   const handleRemoveFile = () => {
@@ -181,7 +239,11 @@ export function UploadInvoiceClient() {
       title="Upload Invoice"
       subtitle="Upload a supplier invoice to extract and verify its details using AI."
     >
-      <main className="flex-1 p-md lg:p-lg max-w-6xl w-full mx-auto flex flex-col gap-lg">
+      <main
+        className={`flex-1 p-md lg:p-lg w-full mx-auto flex flex-col gap-lg ${
+          hasValidFile ? 'max-w-6xl' : 'max-w-3xl'
+        }`}
+      >
         {/* Privacy Notice */}
         <div
           role="note"
@@ -228,10 +290,20 @@ export function UploadInvoiceClient() {
           </div>
         )}
 
-        {/* Two-Column Desktop Grid: Upload Controls (Left) + Document Preview (Right) */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-lg items-start">
-          {/* Left Column: InvoiceUpload Card */}
-          <section className="lg:col-span-5 bg-surface border border-outline rounded p-lg flex flex-col gap-md">
+        {/* Responsive Upload Layout: Centered single-column initially, two-column split when previewing a valid file */}
+        <div
+          className={
+            hasValidFile
+              ? 'grid grid-cols-1 lg:grid-cols-12 gap-lg items-start'
+              : 'w-full'
+          }
+        >
+          {/* Upload Controls Card */}
+          <section
+            className={`bg-surface border border-outline rounded p-lg flex flex-col gap-md ${
+              hasValidFile ? 'lg:col-span-5' : 'w-full'
+            }`}
+          >
             <div className="flex items-center justify-between">
               <h2 className="font-headline text-headline-md text-on-surface">
                 Invoice File
@@ -271,7 +343,7 @@ export function UploadInvoiceClient() {
                 accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
                 className="sr-only"
                 onChange={(e) => {
-                  handleCandidateFiles(e.target.files);
+                  void handleCandidateFiles(e.target.files);
                   e.target.value = '';
                 }}
               />
@@ -360,37 +432,43 @@ export function UploadInvoiceClient() {
               </div>
             )}
 
-            {/* Primary Extraction Action */}
-            <button
-              type="button"
-              disabled={!selectedFile || isProcessing}
-              onClick={() => void handleExtract()}
-              className={`w-full inline-flex items-center justify-center gap-sm px-md py-sm rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 transition-colors duration-state-change ease-state-change ${
-                !selectedFile || isProcessing
-                  ? 'bg-primary text-on-primary opacity-50 cursor-not-allowed'
-                  : 'bg-primary text-on-primary hover:bg-on-primary-container'
-              }`}
-            >
-              {isProcessing ? (
-                <Loader2Icon className="w-4 h-4 animate-spin" />
-              ) : (
-                <ScanTextIcon className="w-4 h-4" />
-              )}
-              <span className="font-label text-label-lg">
-                {isProcessing ? 'Extracting Invoice...' : 'Extract Invoice'}
-              </span>
-            </button>
+            {/* Primary Extraction Action (rendered only after a valid file is selected) */}
+            {hasValidFile && (
+              <button
+                type="button"
+                disabled={isProcessing}
+                onClick={() => void handleExtract()}
+                className={`w-full inline-flex items-center justify-center gap-sm px-md py-sm rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 transition-colors duration-state-change ease-state-change ${
+                  isProcessing
+                    ? 'bg-primary text-on-primary opacity-50 cursor-not-allowed'
+                    : 'bg-primary text-on-primary hover:bg-on-primary-container'
+                }`}
+              >
+                {isProcessing ? (
+                  <Loader2Icon className="w-4 h-4 animate-spin" />
+                ) : (
+                  <ScanTextIcon className="w-4 h-4" />
+                )}
+                <span className="font-label text-label-lg">
+                  {isProcessing
+                    ? 'Extracting Invoice Data...'
+                    : 'Extract Invoice Data'}
+                </span>
+              </button>
+            )}
           </section>
 
-          {/* Right Column: DocumentPreview */}
-          <div className="lg:col-span-7">
-            <DocumentPreviewPanel
-              mode="upload"
-              filename={selectedFile?.name ?? ''}
-              mimeType={selectedMime}
-              blob={selectedFile}
-            />
-          </div>
+          {/* Right Column: Document Preview (rendered only after a valid file is selected) */}
+          {hasValidFile && selectedFile && (
+            <div className="lg:col-span-7 min-w-0">
+              <DocumentPreviewPanel
+                mode="upload"
+                filename={selectedFile.name}
+                mimeType={selectedMime}
+                blob={selectedFile}
+              />
+            </div>
+          )}
         </div>
       </main>
     </AppShell>

@@ -110,7 +110,7 @@ export function evaluateDuplicateCandidates(
             level: 'EXACT_FILE',
             duplicateCategory: 'EXACT_DUPLICATE_FILE',
             reason:
-              'Exact SHA-256 file hash match detected against a protected record from another session (identifying details redacted).',
+              'A potential duplicate exists (exact SHA-256 file hash match), but the original record details are restricted for privacy.',
             matchedStatus: candidate.status === 'REVIEWED' ? 'REVIEWED' : 'BLOCKED',
             matchedVendorName: null,
             matchedVendorTaxId: null,
@@ -173,7 +173,7 @@ export function evaluateDuplicateCandidates(
             level: 'BUSINESS_IDENTIFIER',
             duplicateCategory: category,
             reason:
-              'Business identifier duplicate match detected against a protected record from another session (identifying details redacted).',
+              'A potential duplicate exists (matching business identifier), but the original record details are restricted for privacy.',
             matchedStatus: candidate.status === 'REVIEWED' ? 'REVIEWED' : 'BLOCKED',
             matchedVendorName: null,
             matchedVendorTaxId: null,

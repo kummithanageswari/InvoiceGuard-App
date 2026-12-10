@@ -589,44 +589,52 @@ export function InvoiceReviewClient({ initialInvoice }: InvoiceReviewClientProps
           )}
 
           {/* Section F: Duplicate Detection Warning */}
-          {invoice.duplicateCheck.hasDuplicates && (
-            <section
-              role="alert"
-              aria-labelledby="duplicate-heading"
-              className={`rounded p-md flex flex-col gap-md border ${
-                invoice.duplicateCheck.hasReviewedDuplicate
-                  ? 'bg-error-container border-error text-on-error-container'
-                  : 'bg-warning-container border-warning text-on-warning-container'
-              }`}
-            >
-              <div className="flex flex-wrap items-start justify-between gap-md">
-                <div className="flex items-start gap-sm">
-                  <CopyIcon
-                    className={`w-5 h-5 shrink-0 mt-0.5 ${
-                      invoice.duplicateCheck.hasReviewedDuplicate
-                        ? 'text-error'
-                        : 'text-warning'
-                    }`}
-                  />
-                  <div className="flex flex-col gap-xs">
-                    <h2 id="duplicate-heading" className="font-title text-title-md">
-                      {invoice.duplicateCheck.hasReviewedDuplicate
-                        ? 'Confirmed Duplicate Invoice Detected'
-                        : 'Possible Duplicate Invoice Detected'}
-                    </h2>
-                    <p className="font-body text-body-sm">
-                      {invoice.duplicateCheck.hasReviewedDuplicate
-                        ? 'A matching invoice has already been confirmed as Reviewed. Confirmation of this record is blocked.'
-                        : 'Matching file hash or supplier invoice identifier found in stored records.'}
-                    </p>
-                  </div>
-                </div>
+          {invoice.duplicateCheck.hasDuplicates && (() => {
+            const firstVisibleMatch = invoice.duplicateCheck.matches.find(
+              (m) => !m.isRedacted && m.matchedInvoiceId !== 'redacted'
+            );
+            const hasOnlyRedactedMatches = !firstVisibleMatch;
 
-                {invoice.duplicateCheck.matches[0] &&
-                  !invoice.duplicateCheck.matches[0].isRedacted &&
-                  invoice.duplicateCheck.matches[0].matchedInvoiceId !== 'redacted' && (
+            return (
+              <section
+                role="alert"
+                aria-labelledby="duplicate-heading"
+                className={`rounded p-md flex flex-col gap-md border ${
+                  invoice.duplicateCheck.hasReviewedDuplicate
+                    ? 'bg-error-container border-error text-on-error-container'
+                    : 'bg-warning-container border-warning text-on-warning-container'
+                }`}
+              >
+                <div className="flex flex-wrap items-start justify-between gap-md">
+                  <div className="flex items-start gap-sm">
+                    <CopyIcon
+                      className={`w-5 h-5 shrink-0 mt-0.5 ${
+                        invoice.duplicateCheck.hasReviewedDuplicate
+                          ? 'text-error'
+                          : 'text-warning'
+                      }`}
+                    />
+                    <div className="flex flex-col gap-xs">
+                      <h2 id="duplicate-heading" className="font-title text-title-md">
+                        {invoice.duplicateCheck.hasReviewedDuplicate
+                          ? 'Confirmed Duplicate Invoice Detected'
+                          : 'Possible Duplicate Invoice Detected'}
+                      </h2>
+                      <p className="font-body text-body-sm">
+                        {invoice.duplicateCheck.hasReviewedDuplicate
+                          ? hasOnlyRedactedMatches
+                            ? 'A matching invoice has already been confirmed as Reviewed in another session. Its identifying details are restricted for privacy, and confirmation of this record is blocked.'
+                            : 'A matching invoice has already been confirmed as Reviewed. Confirmation of this record is blocked.'
+                          : hasOnlyRedactedMatches
+                            ? 'A potential duplicate exists against a protected record from another session, but its details are restricted for privacy.'
+                            : 'Matching file hash or supplier invoice identifier found in stored records.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {firstVisibleMatch && (
                     <Link
-                      href={`/invoices/${invoice.duplicateCheck.matches[0].matchedInvoiceId}`}
+                      href={`/invoices/${firstVisibleMatch.matchedInvoiceId}`}
                       className="inline-flex items-center gap-xs px-sm py-xs rounded bg-surface text-on-surface border border-outline-strong hover:bg-surface-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0"
                     >
                       <span className="font-label text-label-md">
@@ -635,70 +643,96 @@ export function InvoiceReviewClient({ initialInvoice }: InvoiceReviewClientProps
                       <ExternalLinkIcon className="w-3.5 h-3.5" />
                     </Link>
                   )}
-              </div>
+                </div>
 
-              <div className="flex flex-col gap-sm">
-                {invoice.duplicateCheck.matches.map((match, idx) => (
-                  <div
-                    key={`${match.matchedInvoiceId}-${match.level}-${idx}`}
-                    className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-sm bg-surface border border-outline rounded p-sm text-on-surface"
-                  >
-                    <div className="flex flex-col">
-                      <span className="font-label text-label-md text-on-surface-variant">
-                        Match type
-                      </span>
-                      <span className="font-body text-body-sm">
-                        {match.duplicateCategory === 'EXACT_DUPLICATE_FILE' ||
-                        match.level === 'EXACT_FILE'
-                          ? 'Exact Duplicate File (SHA-256)'
-                          : match.duplicateCategory === 'POSSIBLE_BUSINESS_DUPLICATE'
-                            ? 'Possible Business Duplicate (Tax ID + Invoice No.)'
-                            : 'Rescanned Duplicate (Vendor + Invoice No.)'}
-                      </span>
-                    </div>
-                    <div className="flex flex-col">
-                      <span className="font-label text-label-md text-on-surface-variant">
-                        Matching supplier
-                      </span>
-                      <span className="font-body text-body-sm">
-                        {match.matchedVendorName ?? 'Not Provided'}
-                        {match.matchedVendorTaxId ? ` (${match.matchedVendorTaxId})` : ''}
-                      </span>
-                    </div>
-                    <div className="flex flex-col">
-                      <span className="font-label text-label-md text-on-surface-variant">
-                        Matching invoice no.
-                      </span>
-                      <span className="font-body text-body-sm tabular-nums">
-                        {match.matchedInvoiceNumber ?? 'Not Provided'}
-                      </span>
-                    </div>
-                    <div className="flex flex-col">
-                      <span className="font-label text-label-md text-on-surface-variant">
-                        Existing status
-                      </span>
-                      {match.isRedacted || match.matchedInvoiceId === 'redacted' ? (
-                        <span className="font-label text-label-md text-on-surface">
-                          {formatStatusLabel(match.matchedStatus)} (Details Redacted)
-                        </span>
-                      ) : (
-                        <Link
-                          href={`/invoices/${match.matchedInvoiceId}`}
-                          className="font-label text-label-md text-primary hover:underline"
+                <div className="flex flex-col gap-sm">
+                  {invoice.duplicateCheck.matches.map((match, idx) => {
+                    const isPrivateRedacted =
+                      Boolean(match.isRedacted) || match.matchedInvoiceId === 'redacted';
+                    const matchTypeLabel =
+                      match.duplicateCategory === 'EXACT_DUPLICATE_FILE' ||
+                      match.level === 'EXACT_FILE'
+                        ? 'Exact Duplicate File (SHA-256)'
+                        : match.duplicateCategory === 'POSSIBLE_BUSINESS_DUPLICATE'
+                          ? 'Possible Business Duplicate (Tax ID + Invoice No.)'
+                          : 'Rescanned Duplicate (Vendor + Invoice No.)';
+
+                    if (isPrivateRedacted) {
+                      return (
+                        <div
+                          key={`redacted-${match.level}-${idx}`}
+                          className="bg-surface border border-outline rounded p-sm text-on-surface flex flex-col gap-xs"
                         >
-                          {formatStatusLabel(match.matchedStatus)}
-                        </Link>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
+                          <div className="flex flex-wrap items-center justify-between gap-sm">
+                            <span className="font-label text-label-md text-on-surface">
+                              {matchTypeLabel}
+                            </span>
+                            <span className="font-label text-label-md text-on-surface-variant">
+                              {formatStatusLabel(match.matchedStatus)} · Details Restricted
+                            </span>
+                          </div>
+                          <p className="font-body text-body-sm text-on-surface-variant">
+                            A potential duplicate exists in another browser session, but its original invoice reference, supplier details, and file information are restricted for privacy.
+                          </p>
+                        </div>
+                      );
+                    }
 
-              <p className="font-body text-body-sm">
-                {invoice.duplicateCheck.scopeNote}
-              </p>
-            </section>
-          )}
+                    return (
+                      <div
+                        key={`${match.matchedInvoiceId}-${match.level}-${idx}`}
+                        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-sm bg-surface border border-outline rounded p-sm text-on-surface"
+                      >
+                        <div className="flex flex-col">
+                          <span className="font-label text-label-md text-on-surface-variant">
+                            Match type
+                          </span>
+                          <span className="font-body text-body-sm">{matchTypeLabel}</span>
+                        </div>
+                        <div className="flex flex-col">
+                          <span className="font-label text-label-md text-on-surface-variant">
+                            Matching supplier
+                          </span>
+                          <span className="font-body text-body-sm">
+                            {match.matchedVendorName ?? 'Not Provided'}
+                            {match.matchedVendorTaxId ? ` (${match.matchedVendorTaxId})` : ''}
+                          </span>
+                        </div>
+                        <div className="flex flex-col">
+                          <span className="font-label text-label-md text-on-surface-variant">
+                            Original reference
+                          </span>
+                          <Link
+                            href={`/invoices/${match.matchedInvoiceId}`}
+                            className="font-body text-body-sm text-primary hover:underline tabular-nums break-all"
+                          >
+                            {match.matchedInvoiceNumber
+                              ? `${match.matchedInvoiceNumber} (${match.matchedFilename})`
+                              : match.matchedFilename}
+                          </Link>
+                        </div>
+                        <div className="flex flex-col">
+                          <span className="font-label text-label-md text-on-surface-variant">
+                            Existing status
+                          </span>
+                          <Link
+                            href={`/invoices/${match.matchedInvoiceId}`}
+                            className="font-label text-label-md text-primary hover:underline"
+                          >
+                            {formatStatusLabel(match.matchedStatus)}
+                          </Link>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <p className="font-body text-body-sm">
+                  {invoice.duplicateCheck.scopeNote}
+                </p>
+              </section>
+            );
+          })()}
 
           {/* Section A: Supplier Details */}
           <section className="bg-surface border border-outline rounded p-lg flex flex-col gap-md">

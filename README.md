@@ -119,7 +119,7 @@ See [`docs/API_DOCUMENTATION.md`](docs/API_DOCUMENTATION.md) for full request/re
 
 ## Demo
 
-- **Deployed Application URL:** `[PLACEHOLDER: Add deployed Vercel/production URL here]`
+- **Deployed Application URL:** https://invoiceguard-app.vercel.app/
 - **3–5 Minute Walkthrough Video:** `[PLACEHOLDER: Add 3–5 minute Loom/YouTube/Drive demo video link here]`
 
 ### Actual Website Workflow
